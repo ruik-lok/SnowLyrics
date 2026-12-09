@@ -1,0 +1,20 @@
+/* SnowLyrics DIY 皮肤：赛博青蓝霓虹 (neon-cyber) */
+:root {
+  --lyric-on: #E6FFFF;
+  --lyric-off: rgba(132, 186, 224, 0.45);
+  --glow-color: rgba(56, 232, 255, 0.90);
+  --meta-color: rgba(138, 226, 255, 0.78);
+  --prev-color: rgba(140, 194, 232, 0.34);
+  --next-color: rgba(176, 228, 255, 0.62);
+  --trans-color: rgba(196, 240, 255, 0.82);
+  --particle-rgb: 86, 234, 255;
+}
+.neon .current:not(.word-mode) {
+  filter: none;
+}
+body:not(.cast-3d) .neon .current-shadow {
+  text-shadow:
+    0 2px 6px rgba(0, 0, 0, 0.86),
+    0 0 calc(6px * var(--glow-scale)) rgba(120, 140, 255, 0.72),
+    0 0 calc(16px * var(--glow-scale)) var(--glow-color);
+}

@@ -1,0 +1,22 @@
+/* SnowLyrics DIY 皮肤：电影字幕极简 (cinema-sub) */
+:root {
+  --lyric-on: #F7F9FC;
+  --lyric-off: rgba(212, 222, 236, 0.58);
+  --glow-color: rgba(160, 196, 240, 0.45);
+  --trans-color: rgba(226, 234, 246, 0.80);
+}
+.cinema .current {
+  letter-spacing: calc(var(--letter-spacing) + 2px);
+}
+.cinema .current:not(.word-mode) {
+  filter: none;
+}
+body:not(.cast-3d) .cinema .current-shadow {
+  text-shadow:
+    0 2px 8px rgba(0, 0, 0, 0.88),
+    0 0 calc(8px * var(--glow-scale)) var(--glow-color);
+}
+.cinema .trans {
+  letter-spacing: 1px;
+  margin-top: 6px;
+}

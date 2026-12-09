@@ -1,0 +1,15 @@
+/* SnowLyrics DIY 皮肤：圣诞暖金 (warm-christmas) */
+:root {
+  --lyric-on: #FFF9EC;
+  --lyric-off: rgba(236, 214, 182, 0.54);
+  --glow-color: rgba(255, 198, 98, 0.90);
+  --meta-color: rgba(255, 226, 174, 0.78);
+  --prev-color: rgba(232, 212, 184, 0.40);
+  --next-color: rgba(242, 224, 198, 0.68);
+  --trans-color: rgba(255, 236, 204, 0.80);
+  --particle-rgb: 255, 224, 160;
+}
+.toolbar button.accent {
+  background: rgba(196, 134, 48, 0.80);
+  border-color: #FFD28A;
+}

@@ -1,0 +1,14 @@
+/* SnowLyrics DIY 皮肤：诗意月白 (ink-poetry) */
+:root {
+  --lyric-on: #FAF6EE;
+  --lyric-off: rgba(214, 206, 194, 0.48);
+  --glow-color: rgba(240, 224, 192, 0.65);
+  --meta-color: rgba(235, 220, 196, 0.72);
+  --prev-color: rgba(212, 204, 192, 0.34);
+  --next-color: rgba(228, 220, 208, 0.60);
+  --trans-color: rgba(236, 226, 210, 0.80);
+  --particle-rgb: 248, 240, 224;
+}
+.poetry .current {
+  letter-spacing: calc(var(--letter-spacing) + 3px);
+}

@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<link rel="stylesheet" href="../snow-night/style.css" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <canvas id="snow"></canvas>
+  <div id="stage" class="stage cinema">
+    <div id="meta" class="meta"></div>
+    <div id="prev" class="line prev"></div>
+    <div id="interlude" class="interlude hidden"><span></span><span></span><span></span></div>
+    <div id="currentWrap" class="current-wrap"><span id="currentText" class="line current">等待播放音乐...</span></div>
+    <div id="trans" class="line trans"></div>
+    <div id="next" class="line next"></div>
+    <div id="toolbar" class="toolbar">
+      <span id="timer" class="timer">00:00</span>
+      <button onclick="send('offset', -2)">-2s</button>
+      <button onclick="send('offset', -0.5)">-0.5s</button>
+      <button onclick="send('reset')">0:00</button>
+      <button onclick="send('offset', 0.5)">+0.5s</button>
+      <button onclick="send('offset', 2)">+2s</button>
+      <button onclick="send('settings')">设置</button>
+      <button class="accent" onclick="send('lock')">锁定</button>
+    </div>
+  </div>
+<script src="../shared-engine.js"></script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+/* SnowLyrics DIY 皮肤：苹果冷白 (apple-glass，无底框纯悬浮) */
+:root {
+  --lyric-on: #F5FAFF;
+  --lyric-off: rgba(188, 210, 236, 0.45);
+  --glow-color: rgba(120, 185, 255, 0.65);
+}
+.glass-card {
+  background: transparent;
+  border: none;
+  border-radius: 20px;
+  box-shadow: none;
+}
+body.hovering:not(.locked) .glass-card {
+  background: linear-gradient(135deg, rgba(16, 26, 44, 0.34), rgba(10, 16, 28, 0.28));
+  box-shadow: 0 8px 24px rgba(4, 10, 20, 0.22);
+}
+.prev { opacity: 0.72; }
+.next { opacity: 0.86; }

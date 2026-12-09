@@ -1,0 +1,18 @@
+# Runtime data & user state
+webview2_data/
+webview_data/
+cache/
+config.json
+config.corrupt.bak
+song-offsets.json
+perf-metrics.txt
+*.log
+*.tmp
+
+# Build outputs
+SnowLyrics.exe
+*.pdb
+
+# Large local font binaries (place open-source .ttf/.otf in themes/fonts/)
+themes/fonts/*.ttf
+themes/fonts/*.otf

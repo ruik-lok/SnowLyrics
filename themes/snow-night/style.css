@@ -1,0 +1,1039 @@
+/* =========================================================
+   SnowLyrics v7.4 DIY 基础样式 & 雪夜冷白 (snow-night)
+   支持：进出双轨退场 · 7种电影级动效 · 错峰律动 · 动效节奏倍率
+   修改本文件任意颜色、字体、字距、动效或发光，Ctrl+S 保存即热重载！
+   ========================================================= */
+@font-face {
+  font-family: "SnowLatinClean";
+  src: local("Segoe UI Variable Display"), local("Segoe UI"), local("Inter"), local("Arial");
+  unicode-range: U+0000-00FF, U+2000-206F;
+}
+
+:root {
+  --font-size: 36px;
+  --line-fit-scale: 1;
+  --font-family: "SnowLatinClean", "Noto Serif SC", "Microsoft YaHei UI", serif;
+  --font-weight: 500;
+  --letter-spacing: 1px;
+  --sweep: 55%;
+  --glow-scale: 1;
+  --audio-pulse: 0;
+  --stage-opacity: 0.95;
+  --motion-speed: 1;
+
+  --lyric-on: #F2F8FF;
+  --lyric-on-end: var(--lyric-on);
+  --lyric-off: rgba(168, 202, 236, 0.54);
+  --glow-color: rgba(110, 174, 255, 0.85);
+  --meta-color: rgba(196, 222, 252, 0.68);
+  --prev-color: rgba(196, 218, 244, 0.36);
+  --next-color: rgba(214, 232, 252, 0.62);
+  --trans-color: rgba(220, 238, 255, 0.78);
+  --particle-rgb: 230, 243, 255;
+}
+
+* { box-sizing: border-box; user-select: none; margin: 0; padding: 0; }
+html, body {
+  width: 100%; height: 100%;
+  background: transparent;
+  overflow: hidden;
+  font-family: var(--font-family);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: geometricPrecision;
+}
+body.has-3d .stage {
+  transform: perspective(920px) rotateY(var(--tilt-y, 0deg)) rotateX(var(--tilt-x, 0deg)) rotateZ(var(--tilt-z, 0deg));
+  transform-style: flat;
+  transform-origin: center center;
+  padding-left: 48px;
+  padding-right: 48px;
+  margin-top: 14px;
+}
+
+#snow {
+  position: fixed; inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: var(--stage-opacity);
+  transition: opacity 0.55s ease;
+}
+
+.stage {
+  position: relative; z-index: 1;
+  width: fit-content;
+  min-width: 180px;
+  max-width: 100%;
+  margin: 0 auto;
+  padding: 8px 20px 8px;
+  display: flex; flex-direction: column; align-items: center; text-align: center;
+  border-radius: 18px;
+  background: transparent;
+  border: none;
+  opacity: var(--stage-opacity);
+  transition: background 0.24s cubic-bezier(0.22, 1, 0.36, 1),
+              opacity 0.55s ease;
+}
+
+body.auto-faded .stage,
+body.auto-faded #snow {
+  opacity: 0 !important;
+}
+
+body.locked,
+body.locked * {
+  pointer-events: none !important;
+}
+
+/* 对齐模式 DIY (left / center / right) */
+body[data-align="left"] .stage { margin: 0 auto 0 0; align-items: flex-start; text-align: left; }
+body[data-align="right"] .stage { margin: 0 0 0 auto; align-items: flex-end; text-align: right; }
+
+body.hovering:not(.locked) .stage {
+  background: rgba(12, 18, 32, 0.20);
+  border: none;
+}
+
+/* 暂停时柔和降暗与微缩收敛 */
+.current-wrap, .next, .prev, .trans, .romaji, .meta {
+  transition: opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+body.paused .current-wrap {
+  opacity: 0.56;
+  transform: scale(0.985);
+}
+body.paused .next,
+body.paused .prev,
+body.paused .trans,
+body.paused .romaji,
+body.paused .meta {
+  opacity: 0.46;
+}
+
+.hidden { display: none !important; }
+
+/* 切歌歌名：水平擦除揭示 (reveals.md §4 Clip-path wipe) */
+.meta {
+  font-size: clamp(13px, calc(var(--font-size) * 0.36), 20px);
+  font-weight: 500;
+  color: var(--meta-color);
+  letter-spacing: calc(var(--letter-spacing) + 0.6px);
+  margin-bottom: 6px;
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
+}
+.meta.meta-reveal {
+  will-change: transform, opacity, clip-path;
+  animation: metaWipe calc(420ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+@keyframes metaWipe {
+  from { opacity: 0; clip-path: inset(0 18% 0 18%); transform: translateY(-4px); }
+  to   { opacity: 1; clip-path: inset(0 0% 0 0%);   transform: translateY(0); }
+}
+
+.line { max-width: 100%; word-break: break-word; letter-spacing: var(--letter-spacing); }
+
+.prev {
+  font-size: calc(var(--font-size) * 0.45);
+  color: var(--prev-color);
+  margin-bottom: 6px;
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
+}
+
+/* 主句容器：支持进出双轨叠加 (.lyric-ghost 退场 + #currentText 入场) */
+.current-wrap {
+  position: relative;
+  isolation: isolate;
+  line-height: 1.38;
+  width: 100%;
+  display: flex;
+  justify-content: center;
+  transform-origin: center center;
+}
+body[data-align="left"] .current-wrap { justify-content: flex-start; transform-origin: left center; }
+body[data-align="right"] .current-wrap { justify-content: flex-end; transform-origin: right center; }
+body[data-align="left"] .current,
+body[data-align="left"] .current-shadow,
+body[data-align="left"] .lyric-ghost { transform-origin: left center; }
+body[data-align="right"] .current,
+body[data-align="right"] .current-shadow,
+body[data-align="right"] .lyric-ghost { transform-origin: right center; }
+
+/* =========================================================
+   Apple Music 风格滚轴连贯位移动效 + 电影级入退场接力
+   顶层 #currentText 与同级底层 #currentShadow 同步动画，零 blur 脏影
+   ========================================================= */
+
+/* 1. 柔光上浮 RiseFade (滚轴连贯推进：下一句升入主位，主句缩升消散) */
+body[data-anim="risefade"] .current.enter,
+body[data-anim="risefade"] .current-shadow.enter,
+body:not([data-anim]) .current.enter,
+body:not([data-anim]) .current-shadow.enter {
+  animation: lyricRollIn calc(520ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="risefade"] .lyric-ghost,
+body:not([data-anim]) .lyric-ghost {
+  animation: lyricRollOut calc(420ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes lyricRollIn {
+  from { opacity: 0; transform: translate3d(0, 28px, 0) scale(0.84); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes lyricRollOut {
+  from { opacity: 0.86; transform: translate3d(0, 0, 0) scale(1); }
+  to   { opacity: 0;    transform: translate3d(0, -34px, 0) scale(0.76); }
+}
+
+/* 2. 遮罩升起 MaskedRise */
+body[data-anim="maskedrise"] .current.enter,
+body[data-anim="maskedrise"] .current-shadow.enter {
+  animation: maskedRiseIn calc(460ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+body[data-anim="maskedrise"] .lyric-ghost {
+  animation: maskedRiseOut calc(300ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes maskedRiseIn {
+  from { opacity: 0; clip-path: inset(0 0 100% 0); transform: translate3d(0, 16px, 0); }
+  to   { opacity: 1; clip-path: inset(0 0 0% 0);   transform: translate3d(0, 0, 0); }
+}
+@keyframes maskedRiseOut {
+  from { opacity: 0.85; clip-path: inset(0 0 0% 0);   transform: translate3d(0, 0, 0); }
+  to   { opacity: 0;    clip-path: inset(100% 0 0 0); transform: translate3d(0, -14px, 0); }
+}
+
+/* 3. 焦点渐清 BlurFocus */
+body[data-anim="blurfocus"] .current.enter,
+body[data-anim="blurfocus"] .current-shadow.enter {
+  animation: blurFocusIn calc(460ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+body[data-anim="blurfocus"] .lyric-ghost {
+  animation: blurFocusOut calc(320ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes blurFocusIn {
+  from { opacity: 0; filter: blur(6px); transform: translate3d(0, 10px, 0) scale(0.97); }
+  to   { opacity: 1; filter: blur(0px); transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes blurFocusOut {
+  from { opacity: 0.82; filter: blur(0px); transform: translate3d(0, 0, 0) scale(1); }
+  to   { opacity: 0;    filter: blur(5px); transform: translate3d(0, -14px, 0) scale(1.02); }
+}
+
+/* 4. 丝滑推入 SlideSilk */
+body[data-anim="slidesilk"] .current.enter,
+body[data-anim="slidesilk"] .current-shadow.enter {
+  animation: slideSilkIn calc(440ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+body[data-anim="slidesilk"] .lyric-ghost {
+  animation: slideSilkOut calc(300ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes slideSilkIn {
+  from { opacity: 0; transform: translate3d(-18px, 0, 0); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes slideSilkOut {
+  from { opacity: 0.85; transform: translate3d(0, 0, 0); }
+  to   { opacity: 0;    transform: translate3d(18px, 0, 0); }
+}
+
+/* 5. Folia 灵动弹簧 FoliaSpring (滚轴弹簧跃升) */
+body[data-anim="foliaspring"] .current.enter:not(.word-mode),
+body[data-anim="foliaspring"] .current.enter.word-mode.static-word,
+body[data-anim="foliaspring"] .current-shadow.enter {
+  animation: lyricRollIn calc(520ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="foliaspring"] .current.enter.word-mode:not(.static-word) {
+  animation: foliaSoftOpacityIn calc(380ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="foliaspring"] .lyric-ghost {
+  animation: lyricRollOut calc(420ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes foliaSoftOpacityIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+/* 6. 景深聚焦 CinemaFocus */
+body[data-anim="cinemafocus"] .current.enter,
+body[data-anim="cinemafocus"] .current-shadow.enter {
+  animation: cinemaFocusIn calc(480ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+body[data-anim="cinemafocus"] .lyric-ghost {
+  animation: cinemaFocusOut calc(340ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+@keyframes cinemaFocusIn {
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(1.03); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes cinemaFocusOut {
+  from { opacity: 0.85; transform: translate3d(0, 0, 0) scale(1); }
+  to   { opacity: 0;    transform: translate3d(0, -14px, 0) scale(0.95); }
+}
+
+/* 7. 云阶波浪 CascadeWave */
+body[data-anim="cascadewave"] .current.enter:not(.word-mode),
+body[data-anim="cascadewave"] .current.enter.word-mode.static-word,
+body[data-anim="cascadewave"] .current-shadow.enter {
+  animation: lyricRollIn calc(520ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="cascadewave"] .current.enter.word-mode:not(.static-word) {
+  animation: foliaSoftOpacityIn calc(380ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="cascadewave"] .lyric-ghost {
+  animation: lyricRollOut calc(420ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* 8. Folia 莫奈 FoliaMonet (Apple Music 滚轴景深呼吸推进，零模糊重影) */
+body[data-anim="foliamonet"] .current.enter:not(.word-mode),
+body[data-anim="foliamonet"] .current.enter.word-mode.static-word,
+body[data-anim="foliamonet"] .current-shadow.enter {
+  animation: lyricRollIn calc(520ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="foliamonet"] .current.enter.word-mode:not(.static-word) {
+  animation: foliaSoftOpacityIn calc(380ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="foliamonet"] .lyric-ghost {
+  animation: lyricRollOut calc(420ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+body[data-anim="foliamonet"] .prev {
+  opacity: 0.62;
+  transform: scale(0.90);
+}
+body[data-anim="foliamonet"] .next {
+  opacity: 0.82;
+  transform: scale(0.92);
+}
+
+/* 9. Folia 绘光 FoliaLumiere (微光滚轴连贯上浮聚焦) */
+body[data-anim="folialumiere"] .current.enter:not(.word-mode),
+body[data-anim="folialumiere"] .current.enter.word-mode.static-word,
+body[data-anim="folialumiere"] .current-shadow.enter {
+  animation: lyricRollIn calc(520ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="folialumiere"] .current.enter.word-mode:not(.static-word) {
+  animation: foliaSoftOpacityIn calc(380ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+body[data-anim="folialumiere"] .lyric-ghost {
+  animation: lyricRollOut calc(420ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+body[data-anim="folialumiere"] .kword::after {
+  text-shadow:
+    0 0 3px rgba(255, 246, 218, 0.88),
+    0 0 11px rgba(255, 214, 148, 0.56),
+    0 0 20px var(--glow-color);
+}
+body[data-backdrop="light"][data-anim="folialumiere"] .kword::after {
+  text-shadow:
+    0 0 2px rgba(255, 250, 232, 0.72),
+    0 0 8px rgba(var(--backdrop-rgb, 110, 185, 245), 0.36);
+}
+
+/* 10. Folia 镜台 FoliaDiorama */
+body[data-anim="foliadiorama"] .current-wrap {
+  perspective: 720px;
+}
+body[data-anim="foliadiorama"] .current.enter,
+body[data-anim="foliadiorama"] .current-shadow.enter {
+  animation: dioramaIn calc(480ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+body[data-anim="foliadiorama"] .lyric-ghost {
+  animation: dioramaOut calc(340ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+body[data-anim="foliadiorama"] .kword.soul-burst::before {
+  content: attr(data-t);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: var(--w-on, var(--lyric-on));
+  text-shadow: 0 0 10px var(--glow-color), 0 0 22px rgba(255, 255, 255, 0.65);
+  will-change: transform, opacity;
+  animation: dioramaSoul calc(760ms * var(--motion-speed)) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+@keyframes dioramaIn {
+  from { opacity: 0; transform: translate3d(0, 15px, -24px) rotateX(8deg) scale(0.96); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) rotateX(0deg) scale(1); }
+}
+@keyframes dioramaOut {
+  from { opacity: 0.85; transform: translate3d(0, 0, 0) rotateX(0deg) scale(1); }
+  to   { opacity: 0;    transform: translate3d(0, -14px, -20px) rotateX(-6deg) scale(0.95); }
+}
+@keyframes dioramaSoul {
+  0%   { opacity: 0.78; transform: translate3d(0, 0, 0) scale(1); }
+  45%  { opacity: 0.42; transform: translate3d(0, -10px, 0) scale(1.12); }
+  100% { opacity: 0;    transform: translate3d(0, -22px, 0) scale(1.24); }
+}
+
+/* 退场幽灵层（纯净单层文字轻盈上浮消散，零双影遮挡） */
+.lyric-ghost {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  pointer-events: none;
+  text-align: inherit;
+  transform-origin: center center;
+  font-size: calc(var(--font-size) * var(--line-fit-scale, 1));
+  font-weight: var(--font-weight);
+  letter-spacing: var(--letter-spacing);
+  color: var(--lyric-on);
+  text-shadow: 0 2px 10px rgba(var(--backdrop-shadow-rgb, 8, 22, 48), 0.42);
+  will-change: transform, opacity;
+}
+body[data-backdrop="light"] .lyric-ghost {
+  color: rgba(255, 255, 255, 0.92);
+  text-shadow: 0 1px 6px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.38);
+}
+
+/* 丝绒羽化扫光（同级 .current-shadow 底层投影 + 顶层纯净锐利渐变字形，零遮挡） */
+.current-reflect {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 0;
+  display: inline-block;
+  pointer-events: none;
+  text-align: center;
+  transform-origin: center 84%;
+  font-size: calc(var(--font-size) * var(--line-fit-scale, 1));
+  font-weight: var(--font-weight);
+  letter-spacing: var(--letter-spacing);
+  --reflect-target-opacity: 1;
+}
+body[data-align="left"] .current-reflect { text-align: left; transform-origin: left 84%; }
+body[data-align="right"] .current-reflect { text-align: right; transform-origin: right 84%; }
+@keyframes reflectFadeIn {
+  from { opacity: 0; }
+  to   { opacity: var(--reflect-target-opacity, 1); }
+}
+.current-reflect.reflect-enter {
+  animation: reflectFadeIn calc(480ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+.current-shadow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 1;
+  display: inline-block;
+  pointer-events: none;
+  text-align: center;
+  transform-origin: center center;
+  font-size: calc(var(--font-size) * var(--line-fit-scale, 1));
+  font-weight: var(--font-weight);
+  letter-spacing: var(--letter-spacing);
+  color: transparent;
+  text-shadow:
+    0 1px 3px rgba(4, 10, 22, 0.80),
+    0 4px 14px rgba(4, 10, 22, 0.42),
+    0 0 calc(10px * var(--glow-scale)) var(--glow-color);
+  will-change: transform, opacity;
+}
+body[data-align="left"] .current-shadow { text-align: left; }
+body[data-align="right"] .current-shadow { text-align: right; }
+
+.current {
+  position: relative;
+  z-index: 2;
+  display: inline-block;
+  transform-origin: center center;
+  font-size: calc(var(--font-size) * var(--line-fit-scale, 1));
+  font-weight: var(--font-weight);
+  background: linear-gradient(
+    90deg,
+    var(--lyric-on) 0%,
+    var(--lyric-on-end) calc(var(--sweep) - 6%),
+    rgba(255, 255, 255, 0.98) calc(var(--sweep) - 1%),
+    var(--lyric-off) calc(var(--sweep) + 6%),
+    var(--lyric-off) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: none;
+}
+.current.enter {
+  will-change: transform, opacity;
+}
+
+/* 阴影/描边可读性模式 DIY */
+body[data-shadow="none"] .current,
+body[data-shadow="outline"] .current {
+  filter: none;
+}
+body[data-shadow="none"] .current-shadow {
+  text-shadow: 0 0 calc(8px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow="outline"] .current-shadow {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.2px rgba(5, 9, 18, 0.88);
+  text-shadow:
+    0 1px 4px rgba(0, 0, 0, 0.86),
+    0 0 calc(8px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow="outline"] .kword {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 2.2px rgba(5, 9, 18, 0.90);
+}
+body[data-shadow="outline"] .prev,
+body[data-shadow="outline"] .next,
+body[data-shadow="outline"] .trans,
+body[data-shadow="outline"] .romaji,
+body[data-shadow="outline"] .meta {
+  paint-order: stroke fill;
+  -webkit-text-stroke: 1.6px rgba(5, 9, 18, 0.88);
+}
+
+/* 罗马音 / 粤拼注音辅助行 (置于主句上方) */
+.romaji {
+  font-size: calc(var(--font-size) * 0.38);
+  color: var(--trans-color);
+  opacity: 0.90;
+  letter-spacing: calc(var(--letter-spacing) + 0.6px);
+  margin-bottom: 3px;
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
+}
+.romaji.stagger-in {
+  will-change: transform, opacity;
+  animation: supportRollIn calc(480ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) calc(20ms * var(--motion-speed)) both;
+}
+
+/* 逐字精准扫光 + 可选物理微跳动 (底层纯矢量投影零糊边 + 顶层柔和渐变字形) */
+.current.word-mode {
+  isolation: isolate;
+  background: none !important;
+  -webkit-background-clip: border-box !important;
+  background-clip: border-box !important;
+  color: inherit;
+  filter: none;
+}
+body[data-shadow="none"] .current.word-mode {
+  filter: none;
+}
+body[data-shadow="none"] .kword {
+  -webkit-text-stroke: 0 transparent;
+  text-shadow: none;
+}
+.kword {
+  position: relative;
+  display: inline-block;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  --w-sweep: 0%;
+  --w-x: 0px;
+  --w-lift: 0px;
+  --w-scale: 1;
+  --w-bloom: 0;
+  color: var(--lyric-off);
+  background: none;
+  text-shadow: 0 1px 3px rgba(4, 10, 22, 0.80), 0 4px 14px rgba(4, 10, 22, 0.42);
+  transform: translate3d(var(--w-x, 0px), var(--w-lift), 0) scale(var(--w-scale));
+  transform-origin: center 75%;
+}
+.kword.sung {
+  color: var(--w-on, var(--lyric-on));
+  background: none;
+}
+/* 独立预模糊 Bloom 层：音频与长音呼吸仅动画 opacity（纯 GPU 合成零重模糊） */
+.kword::after {
+  content: attr(data-t);
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  color: transparent;
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 0 3px rgba(255, 255, 255, 0.88),
+    0 0 12px var(--glow-color),
+    0 0 26px var(--glow-color);
+  opacity: clamp(0, calc(var(--w-bloom, 0) * var(--glow-scale) * 0.85), 1);
+}
+.kword.singing {
+  will-change: transform;
+  background: linear-gradient(
+    90deg,
+    var(--w-on, var(--lyric-on)) 0%,
+    var(--w-on, var(--lyric-on)) calc(var(--w-sweep) - 7%),
+    rgba(255, 255, 255, 0.98) calc(var(--w-sweep) - 1%),
+    var(--lyric-off) calc(var(--w-sweep) + 7%),
+    var(--lyric-off) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  text-shadow: none;
+}
+.kword.singing::after {
+  will-change: opacity;
+}
+.current.word-mode.static-word .kword {
+  transform: none !important;
+  will-change: auto !important;
+  text-shadow: none !important;
+}
+.current.word-mode.static-word .kword.singing {
+  will-change: auto !important;
+}
+.kword.long-note.singing::after {
+  text-shadow:
+    0 0 4px #FFFFFF,
+    0 0 14px var(--glow-color),
+    0 0 30px var(--glow-color);
+}
+
+/* 辅助行 Apple Music 滚轴连贯位移 (prev 0ms / romaji 20ms / trans 35ms / next 60ms) */
+.prev.stagger-in {
+  will-change: transform, opacity;
+  animation: prevRollIn calc(460ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) 0ms both;
+}
+.trans.stagger-in {
+  will-change: transform, opacity;
+  animation: supportRollIn calc(480ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) calc(35ms * var(--motion-speed)) both;
+}
+.next.stagger-in {
+  will-change: transform, opacity;
+  animation: nextRollIn calc(480ms * var(--motion-speed)) cubic-bezier(0.22, 1, 0.36, 1) calc(60ms * var(--motion-speed)) both;
+}
+@keyframes prevRollIn {
+  from { opacity: 0.35; transform: translate3d(0, 18px, 0) scale(1.08); }
+  to   { opacity: 1;    transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes supportRollIn {
+  from { opacity: 0; transform: translate3d(0, 20px, 0) scale(0.94); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+@keyframes nextRollIn {
+  from { opacity: 0; transform: translate3d(0, 24px, 0) scale(0.95); }
+  to   { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
+}
+
+.trans {
+  font-size: calc(var(--font-size) * 0.48);
+  color: var(--trans-color);
+  margin-top: 4px;
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
+}
+
+.next {
+  font-size: calc(var(--font-size) * 0.48);
+  color: var(--next-color);
+  margin-top: 8px;
+  text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
+}
+
+/* Folia 间奏呼吸声波胶囊 (纯 GPU 合成 transform 零重排) */
+.interlude {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 8px;
+  padding: 5px 14px;
+  border-radius: 999px;
+  background: rgba(15, 24, 42, 0.34);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(8px);
+  transition: opacity 0.35s ease;
+}
+.interlude span {
+  width: 4px;
+  height: 14px;
+  border-radius: 99px;
+  transform-origin: center;
+  background: var(--lyric-on);
+  box-shadow: 0 0 10px var(--glow-color);
+  animation: eqPulse calc(1.25s * var(--motion-speed)) cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.interlude span:nth-child(2) { animation-delay: calc(0.2s * var(--motion-speed)); }
+.interlude span:nth-child(3) { animation-delay: calc(0.4s * var(--motion-speed)); }
+.interlude.countdown {
+  gap: 9px;
+  padding: 6px 16px;
+}
+.interlude.countdown span {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  animation: none;
+  opacity: 0.26;
+  transform: scale(0.82);
+  transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1.35, 0.36, 1), box-shadow 0.22s ease;
+}
+.interlude.countdown span.lit {
+  opacity: 1;
+  transform: scale(1.18);
+  background: #FFFFFF;
+  box-shadow: 0 0 10px var(--lyric-on), 0 0 20px var(--glow-color);
+}
+.interlude.countdown.ready {
+  border-color: rgba(255, 255, 255, 0.38);
+  box-shadow: 0 0 18px rgba(122, 235, 255, 0.24);
+}
+@keyframes eqPulse {
+  0%, 100% { opacity: 0.36; transform: scaleY(0.55); }
+  50%      { opacity: 1;    transform: scaleY(1.28); }
+}
+
+.toolbar {
+  margin-top: 0;
+  max-height: 0;
+  max-width: calc(100vw - 20px);
+  overflow: hidden;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 5px; row-gap: 4px;
+  white-space: nowrap; flex-shrink: 0;
+  padding: 0 8px;
+  border-radius: 12px;
+  background: rgba(12, 18, 32, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(12px);
+  opacity: 0; pointer-events: none;
+  transform: translateY(4px);
+  transition: opacity 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.2s cubic-bezier(0.22, 1, 0.36, 1),
+              max-height 0.2s ease, margin-top 0.2s ease, padding 0.2s ease;
+}
+body.hovering:not(.locked) .stage .toolbar {
+  margin-top: 8px;
+  padding: 5px 8px;
+  max-height: 76px;
+  opacity: 1; pointer-events: auto;
+  transform: translateY(0);
+}
+.timer {
+  font-family: Consolas, monospace;
+  font-size: 11px; color: rgba(232, 242, 255, 0.90);
+  margin-right: 4px;
+}
+.toolbar button {
+  background: rgba(255, 255, 255, 0.08);
+  color: #F2F7FF;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+  padding: 3px 9px;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease, transform 0.14s ease;
+}
+.toolbar button.media-btn { padding: 3px 7px; font-size: 10.5px; }
+.toolbar button.media-end { margin-right: 3px; }
+.toolbar button.offset-pill {
+  background: rgba(46, 160, 255, 0.28);
+  border-color: rgba(130, 210, 255, 0.65);
+  color: #E8F6FF;
+}
+.toolbar button:hover {
+  border-color: rgba(130, 195, 255, 0.72);
+  background: rgba(47, 111, 224, 0.42);
+  transform: translateY(-1px);
+}
+.toolbar button:active { transform: translateY(0) scale(0.96); }
+.toolbar button.accent { background: rgba(47, 111, 224, 0.78); border-color: rgba(164, 210, 255, 0.75); }
+
+.snow-toast {
+  position: fixed;
+  top: 6px;
+  left: 50%;
+  z-index: 99;
+  pointer-events: none;
+  white-space: nowrap;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.4px;
+  color: #F4F9FF;
+  background: rgba(14, 23, 40, 0.82);
+  border: 1px solid rgba(150, 200, 255, 0.36);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.42), 0 0 12px rgba(110, 174, 255, 0.25);
+  backdrop-filter: blur(10px);
+  opacity: 0;
+  transform: translate(-50%, -6px) scale(0.96);
+  transition: opacity 0.18s cubic-bezier(0.22, 1, 0.36, 1),
+              transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.snow-toast.visible {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+
+/* =========================================================
+   壁纸智能光学融合渲染：无感柔光底托 + 晴空浅底天光投影 + 3D 对齐参考线
+   ========================================================= */
+body.ambient-halo .stage::before {
+  content: "";
+  position: absolute;
+  inset: -24px -48px;
+  pointer-events: none;
+  z-index: -1;
+  border-radius: 999px;
+  background: radial-gradient(
+    ellipse 70% 62% at 50% 50%,
+    rgba(var(--halo-rgb, 14, 34, 64), 0.24) 0%,
+    rgba(var(--halo-rgb, 14, 34, 64), 0.13) 34%,
+    rgba(var(--halo-rgb, 14, 34, 64), 0.04) 62%,
+    rgba(var(--halo-rgb, 14, 34, 64), 0.0) 86%
+  );
+  transition: background 0.35s ease, opacity 0.35s ease;
+}
+
+/* 晴朗浅底 / 刺眼白云：通透白字 + 柔和深海天光投影 */
+body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .current-shadow {
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.72),
+    0 3px 12px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.40),
+    0 0 calc(8px * var(--glow-scale)) rgba(var(--backdrop-rgb, 120, 200, 255), 0.28);
+}
+body[data-backdrop="light"] .meta {
+  color: rgba(255, 255, 255, 0.92);
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.68),
+    0 2px 8px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
+}
+body[data-backdrop="light"] .prev {
+  color: rgba(246, 251, 255, 0.84);
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.68),
+    0 2px 8px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
+}
+body[data-backdrop="light"] .trans,
+body[data-backdrop="light"] .romaji {
+  color: rgba(255, 255, 255, 0.96);
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.68),
+    0 2px 8px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
+}
+body[data-backdrop="light"] .next {
+  color: rgba(255, 255, 255, 0.90);
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.68),
+    0 2px 8px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
+}
+body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .kword {
+  -webkit-text-stroke: 0 transparent;
+  text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.72),
+    0 3px 12px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.40);
+}
+body[data-backdrop="light"] .current.word-mode.static-word .kword {
+  text-shadow: none !important;
+}
+body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .kword.singing {
+  -webkit-text-stroke: 0 transparent;
+  text-shadow: none;
+}
+
+/* 3D 空间透视微调时的精准对齐参考线 */
+.stage::after {
+  content: "";
+  position: absolute;
+  inset: 2px;
+  pointer-events: none;
+  border-radius: 14px;
+  border: 1.5px dashed rgba(122, 235, 255, 0.65);
+  background-image:
+    linear-gradient(to right, rgba(122, 235, 255, 0.35), rgba(255, 255, 255, 0.72), rgba(122, 235, 255, 0.35)),
+    linear-gradient(to bottom, rgba(122, 235, 255, 0.25), rgba(255, 255, 255, 0.55), rgba(122, 235, 255, 0.25));
+  background-size: 100% 1px, 1px 100%;
+  background-position: 0 50%, 50% 0;
+  background-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 0.22s ease;
+}
+body.show-3d-guide .stage::after {
+  opacity: 1;
+}
+
+/* =========================================================
+   3D 空间多模式投影 (float / extrude / floor / mirror / chroma)
+   ========================================================= */
+
+/* 1) 悬浮投射 Float（黄金立体成型影 + 极轻环境散射） */
+body[data-shadow3d="float"]:not([data-shadow="none"]):not([data-shadow="outline"]) .current-shadow {
+  text-shadow:
+    0 1px 1.5px rgba(4, 10, 22, 0.58),
+    var(--cast-x, 5px) var(--cast-y, 8px) var(--cast-blur, 4.5px) rgba(2, 8, 22, 0.62),
+    var(--cast-far-x, 7px) var(--cast-far-y, 11px) var(--cast-far-blur, 12px) rgba(2, 6, 18, 0.28),
+    0 0 calc(8px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow3d="float"][data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .current-shadow {
+  text-shadow:
+    0 1px 1.5px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.52),
+    var(--cast-x, 5px) var(--cast-y, 8px) var(--cast-blur, 4.5px) rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.56),
+    var(--cast-far-x, 7px) var(--cast-far-y, 11px) var(--cast-far-blur, 12px) rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.24),
+    0 0 calc(6px * var(--glow-scale)) rgba(var(--backdrop-rgb, 120, 200, 255), 0.22);
+}
+body[data-shadow3d="float"][data-shadow="outline"] .current-shadow {
+  text-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.78),
+    var(--cast-x, 5px) var(--cast-y, 8px) var(--cast-blur, 4.5px) rgba(2, 8, 22, 0.58),
+    var(--cast-far-x, 7px) var(--cast-far-y, 11px) var(--cast-far-blur, 12px) rgba(2, 6, 18, 0.26),
+    0 0 calc(7px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow3d="float"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    0 1px 1.5px rgba(4, 10, 22, 0.58),
+    var(--cast-x, 5px) var(--cast-y, 8px) var(--cast-blur, 4.5px) rgba(2, 8, 22, 0.58),
+    var(--cast-far-x, 7px) var(--cast-far-y, 11px) var(--cast-far-blur, 12px) rgba(2, 6, 18, 0.24);
+}
+body[data-shadow3d="float"][data-backdrop="light"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    0 1px 1.5px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.52),
+    var(--cast-x, 5px) var(--cast-y, 8px) var(--cast-blur, 4.5px) rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.52),
+    var(--cast-far-x, 7px) var(--cast-far-y, 11px) var(--cast-far-blur, 12px) rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.22);
+}
+
+/* 2) 立体浮雕 Extrude（10层高密度受光渐变实体侧壁 + 落底软影） */
+body[data-shadow3d="extrude"]:not([data-shadow="none"]) .current-shadow {
+  text-shadow:
+    calc(var(--ext-dx, 0.65px) * 1) calc(var(--ext-dy, 0.85px) * 1) 0 rgba(44, 72, 128, 0.96),
+    calc(var(--ext-dx, 0.65px) * 2) calc(var(--ext-dy, 0.85px) * 2) 0 rgba(44, 72, 128, 0.96),
+    calc(var(--ext-dx, 0.65px) * 3) calc(var(--ext-dy, 0.85px) * 3) 0 rgba(44, 72, 128, 0.96),
+    calc(var(--ext-dx, 0.65px) * 4) calc(var(--ext-dy, 0.85px) * 4) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 5) calc(var(--ext-dy, 0.85px) * 5) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 6) calc(var(--ext-dy, 0.85px) * 6) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 7) calc(var(--ext-dy, 0.85px) * 7) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 8) calc(var(--ext-dy, 0.85px) * 8) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 9) calc(var(--ext-dy, 0.85px) * 9) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 10) calc(var(--ext-dy, 0.85px) * 10) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 11) calc(var(--ext-dy, 0.85px) * 11 + 3px) 12px rgba(2, 6, 18, 0.58),
+    0 0 calc(5px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow3d="extrude"][data-backdrop="light"]:not([data-shadow="none"]) .current-shadow {
+  text-shadow:
+    calc(var(--ext-dx, 0.65px) * 1) calc(var(--ext-dy, 0.85px) * 1) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 2) calc(var(--ext-dy, 0.85px) * 2) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 3) calc(var(--ext-dy, 0.85px) * 3) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 4) calc(var(--ext-dy, 0.85px) * 4) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 5) calc(var(--ext-dy, 0.85px) * 5) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 6) calc(var(--ext-dy, 0.85px) * 6) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 7) calc(var(--ext-dy, 0.85px) * 7) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 8) calc(var(--ext-dy, 0.85px) * 8) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 9) calc(var(--ext-dy, 0.85px) * 9) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 10) calc(var(--ext-dy, 0.85px) * 10) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 11) calc(var(--ext-dy, 0.85px) * 11 + 3px) 10px rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.38);
+}
+body[data-shadow3d="extrude"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    calc(var(--ext-dx, 0.65px) * 1) calc(var(--ext-dy, 0.85px) * 1) 0 rgba(44, 72, 128, 0.96),
+    calc(var(--ext-dx, 0.65px) * 2) calc(var(--ext-dy, 0.85px) * 2) 0 rgba(44, 72, 128, 0.96),
+    calc(var(--ext-dx, 0.65px) * 3) calc(var(--ext-dy, 0.85px) * 3) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 4) calc(var(--ext-dy, 0.85px) * 4) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 5) calc(var(--ext-dy, 0.85px) * 5) 0 rgba(24, 40, 80, 0.96),
+    calc(var(--ext-dx, 0.65px) * 6) calc(var(--ext-dy, 0.85px) * 6) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 7) calc(var(--ext-dy, 0.85px) * 7) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 8) calc(var(--ext-dy, 0.85px) * 8) 0 rgba(11, 20, 44, 0.95),
+    calc(var(--ext-dx, 0.65px) * 9) calc(var(--ext-dy, 0.85px) * 9 + 2px) 10px rgba(2, 6, 18, 0.54);
+}
+body[data-shadow3d="extrude"][data-backdrop="light"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    calc(var(--ext-dx, 0.65px) * 1) calc(var(--ext-dy, 0.85px) * 1) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 2) calc(var(--ext-dy, 0.85px) * 2) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 3) calc(var(--ext-dy, 0.85px) * 3) 0 rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.94),
+    calc(var(--ext-dx, 0.65px) * 4) calc(var(--ext-dy, 0.85px) * 4) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 5) calc(var(--ext-dy, 0.85px) * 5) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 6) calc(var(--ext-dy, 0.85px) * 6) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 7) calc(var(--ext-dy, 0.85px) * 7) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 8) calc(var(--ext-dy, 0.85px) * 8) 0 rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.95),
+    calc(var(--ext-dx, 0.65px) * 9) calc(var(--ext-dy, 0.85px) * 9 + 2px) 9px rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.36);
+}
+
+/* 3) 地面斜投长影 Floor（绕脚底向下翻转斜射平面长影） */
+body[data-shadow3d="floor"] .current-wrap,
+body[data-shadow3d="mirror"] .current-wrap {
+  margin-bottom: calc(var(--font-size) * 0.54);
+}
+body[data-shadow3d="floor"] .stage,
+body[data-shadow3d="mirror"] .stage {
+  padding-bottom: 24px;
+}
+body[data-shadow3d="floor"]:not([data-shadow="none"]):not([data-shadow="outline"]) .current-shadow {
+  text-shadow:
+    0 1.5px 3px rgba(4, 10, 22, 0.72),
+    0 0 calc(6px * var(--glow-scale)) var(--glow-color);
+}
+body[data-shadow3d="floor"][data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .current-shadow {
+  text-shadow:
+    0 1.5px 3px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.68),
+    0 0 calc(5px * var(--glow-scale)) rgba(var(--backdrop-rgb, 120, 200, 255), 0.22);
+}
+body[data-shadow3d="floor"] .current-reflect {
+  color: rgba(0, 2, 8, 0.86);
+  text-shadow: 0 0 9px rgba(136, 190, 255, 0.28);
+  filter: blur(var(--floor-blur, 1.8px));
+  transform: translateY(2px) skewX(var(--floor-skew, -24deg)) scaleY(var(--floor-scale-y, -0.72));
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 14%, rgba(0, 0, 0, 0.54) 52%, rgba(0, 0, 0, 0.14) 78%, transparent 95%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 14%, rgba(0, 0, 0, 0.54) 52%, rgba(0, 0, 0, 0.14) 78%, transparent 95%);
+}
+body[data-shadow3d="floor"][data-backdrop="light"] .current-reflect {
+  color: rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), var(--floor-alpha, 0.72));
+  text-shadow: none;
+}
+
+/* 4) 玻璃柔光倒影 Mirror（同步卡拉 OK 扫光渐变的水面/玻璃镜面倒影） */
+body[data-shadow3d="mirror"] .current-reflect {
+  background: linear-gradient(
+    90deg,
+    var(--lyric-on) 0%,
+    var(--lyric-on-end) calc(var(--sweep) - 6%),
+    rgba(255, 255, 255, 0.95) calc(var(--sweep) - 1%),
+    var(--lyric-off) calc(var(--sweep) + 6%),
+    var(--lyric-off) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  --reflect-target-opacity: var(--mirror-opacity, 0.56);
+  opacity: var(--mirror-opacity, 0.56);
+  filter: blur(var(--mirror-blur, 0.9px));
+  transform: translateY(var(--mirror-gap, 3px)) scaleY(var(--mirror-scale-y, -0.70));
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.94) 15%, rgba(0, 0, 0, 0.46) 54%, rgba(0, 0, 0, 0.10) 80%, transparent 94%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.94) 15%, rgba(0, 0, 0, 0.46) 54%, rgba(0, 0, 0, 0.10) 80%, transparent 94%);
+}
+body[data-shadow3d="mirror"][data-backdrop="light"] .current-reflect {
+  background: linear-gradient(
+    90deg,
+    #FFFFFF 0%,
+    var(--lyric-on) calc(var(--sweep) - 4%),
+    rgba(255, 255, 255, 0.72) calc(var(--sweep) + 6%),
+    rgba(240, 248, 255, 0.62) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  --reflect-target-opacity: calc(var(--mirror-opacity, 0.56) * 1.12);
+  opacity: calc(var(--mirror-opacity, 0.56) * 1.12);
+  filter: blur(var(--mirror-blur, 0.9px)) drop-shadow(0 1px 3px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.72));
+}
+
+/* 5) 光学双色色散 Chroma（锐利全息棱镜电光青翠 + 霓虹洋红双色错位） */
+body[data-shadow3d="chroma"]:not([data-shadow="none"]) .current-shadow {
+  text-shadow:
+    0 1px 2px rgba(4, 10, 24, 0.84),
+    calc(var(--chroma-x, 3.8px) * -1) calc(var(--chroma-y, 1.4px) * -0.55) var(--chroma-blur, 0.8px) rgba(0, 245, 212, 0.90),
+    var(--chroma-x, 3.8px) var(--chroma-y, 1.4px) var(--chroma-blur, 0.8px) rgba(255, 42, 133, 0.88),
+    0 5px 12px rgba(2, 6, 18, 0.36);
+}
+body[data-shadow3d="chroma"][data-backdrop="light"]:not([data-shadow="none"]) .current-shadow {
+  text-shadow:
+    0 1px 2.5px rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.90),
+    calc(var(--chroma-x, 3.8px) * -1) calc(var(--chroma-y, 1.4px) * -0.55) var(--chroma-blur, 0.8px) rgba(0, 230, 198, 0.94),
+    var(--chroma-x, 3.8px) var(--chroma-y, 1.4px) var(--chroma-blur, 0.8px) rgba(255, 30, 128, 0.92),
+    0 4px 10px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.34);
+}
+body[data-shadow3d="chroma"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    0 1px 2px rgba(4, 10, 24, 0.84),
+    calc(var(--chroma-x, 3.8px) * -1) calc(var(--chroma-y, 1.4px) * -0.55) var(--chroma-blur, 0.8px) rgba(0, 245, 212, 0.88),
+    var(--chroma-x, 3.8px) var(--chroma-y, 1.4px) var(--chroma-blur, 0.8px) rgba(255, 42, 133, 0.86),
+    0 5px 12px rgba(2, 6, 18, 0.34);
+}
+body[data-shadow3d="chroma"][data-backdrop="light"]:not([data-shadow="none"]) .current.word-mode:not(.static-word) .kword {
+  text-shadow:
+    0 1px 2.5px rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), 0.90),
+    calc(var(--chroma-x, 3.8px) * -1) calc(var(--chroma-y, 1.4px) * -0.55) var(--chroma-blur, 0.8px) rgba(0, 230, 198, 0.92),
+    var(--chroma-x, 3.8px) var(--chroma-y, 1.4px) var(--chroma-blur, 0.8px) rgba(255, 30, 128, 0.90),
+    0 4px 10px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
+}
