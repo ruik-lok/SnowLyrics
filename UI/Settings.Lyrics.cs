@@ -241,6 +241,18 @@ namespace SnowLyricsApp
 
             // ==================== Card 3: Lyric Sources & Manual Search ====================
             var card3Body = new StackPanel();
+            var lrcIoBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var btnExport = new Button { Content = "导出当前 .lrc", Style = (Style)FindResource("SubtleGhostButtonStyle"), Margin = new Thickness(0, 0, 4, 0) };
+            btnExport.Click += (s, e) =>
+            {
+                var dlg = new SaveFileDialog
+                {
+                    Filter = "LRC 歌词文件 (*.lrc)|*.lrc|文本文件 (*.txt)|*.txt",
+                    FileName = _host.GetSuggestedExportLrcFileName()
+                };
+                if (dlg.ShowDialog() == true)
+                    _host.ExportCurrentLyricsToLrc(dlg.FileName);
+            };
             var btnImport = new Button { Content = "导入本地 .lrc", Style = (Style)FindResource("SubtleGhostButtonStyle") };
             btnImport.Click += (s, e) =>
             {
@@ -248,11 +260,14 @@ namespace SnowLyricsApp
                 if (dlg.ShowDialog() == true)
                     _host.LoadLocalLrcFile(dlg.FileName);
             };
+            lrcIoBtns.Children.Add(btnExport);
+            lrcIoBtns.Children.Add(btnImport);
 
             var srcItems = new List<Tuple<string, string>>
             {
                 Tuple.Create("Folia 直连", "Folia"),
                 Tuple.Create("酷狗逐字 KRC", "Kugou"),
+                Tuple.Create("QQ 音乐", "QQMusic"),
                 Tuple.Create("网易云歌词", "NetEase"),
                 Tuple.Create("LRCLIB", "LrcLib")
             };
@@ -262,7 +277,7 @@ namespace SnowLyricsApp
                 _host.ApplyAndSaveFromSettings("已切换优先歌词源");
                 _host.RefetchCurrentLyrics();
                 UpdateSummaryAside();
-            });
+            }, false, true);
             card3Body.Children.Add(MakeFormRow("优先歌词源", segSrc, 12));
 
             var searchGrid = new Grid();
@@ -339,7 +354,7 @@ namespace SnowLyricsApp
             _candCard.Child = candScroll;
             card3Body.Children.Add(_candCard);
 
-            panel.Children.Add(MakeSectionCard("歌词源与匹配", "默认优先 Folia 本地接口，支持手动搜词与导入 LRC", card3Body, btnImport, true, true, "search"));
+            panel.Children.Add(MakeSectionCard("歌词源与匹配", "默认优先 Folia 本地接口，支持多源搜词与导入/导出 LRC", card3Body, lrcIoBtns, true, true, "search"));
 
             return panel;
         }

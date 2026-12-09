@@ -154,6 +154,8 @@ namespace SnowLyricsApp
         private Button _btnClearCache;
 
         private Run _runFontSizeVal;
+        private Run _runSubFontScaleVal;
+        private Run _runLineGapScaleVal;
         private Run _runLetterSpaceVal;
         private Run _runOpacityVal;
         private Run _runUnsungOpacityVal;
@@ -177,6 +179,8 @@ namespace SnowLyricsApp
         private CheckBox _chkAutoHide;
 
         private Slider _sldFontSize;
+        private Slider _sldSubFontScale;
+        private Slider _sldLineGapScale;
         private Slider _sldLetterSpace;
         private Slider _sldOpacity;
         private Slider _sldUnsungOpacity;
@@ -928,6 +932,18 @@ namespace SnowLyricsApp
             var cfg = _host.Config;
 
             if (_sldFontSize != null) { _sldFontSize.Value = cfg.FontSize; _runFontSizeVal.Text = ((int)cfg.FontSize).ToString(); }
+            if (_sldSubFontScale != null)
+            {
+                double sf = Math.Round(Math.Max(0.35, Math.Min(0.70, cfg.SubFontScale > 0.25 ? cfg.SubFontScale : 0.48)) * 100.0);
+                _sldSubFontScale.Value = sf;
+                _runSubFontScaleVal.Text = ((int)sf).ToString();
+            }
+            if (_sldLineGapScale != null)
+            {
+                double lg = Math.Round(Math.Max(0.60, Math.Min(1.60, cfg.LineGapScale > 0.30 ? cfg.LineGapScale : 1.0)) * 100.0);
+                _sldLineGapScale.Value = lg;
+                _runLineGapScaleVal.Text = ((int)lg).ToString();
+            }
             if (_sldLetterSpace != null) { _sldLetterSpace.Value = cfg.LetterSpacing; _runLetterSpaceVal.Text = string.Format("{0:0.0}", cfg.LetterSpacing); }
             if (_sldOpacity != null) { _sldOpacity.Value = Math.Round(cfg.Opacity * 100); _runOpacityVal.Text = ((int)Math.Round(cfg.Opacity * 100)).ToString(); }
             if (_sldGlow != null) { _sldGlow.Value = Math.Round(cfg.GlowScale * 100); _runGlowVal.Text = ((int)Math.Round(cfg.GlowScale * 100)).ToString(); }
@@ -1485,7 +1501,7 @@ namespace SnowLyricsApp
             _sumAnimLayout.Text = anim + " · " + layout;
 
             string src = cfg.PreferredSource ?? "Folia";
-            _sumSource.Text = src == "Folia" ? "Folia 直连优先" : (src == "Kugou" ? "酷狗逐字 KRC" : (src == "NetEase" ? "网易云歌词" : "LRCLIB"));
+            _sumSource.Text = src == "Folia" ? "Folia 直连优先" : (src == "Kugou" ? "酷狗逐字 KRC" : (src == "QQMusic" ? "QQ 音乐优先" : (src == "NetEase" ? "网易云歌词" : "LRCLIB")));
 
             _sumSystem.Text = (cfg.Locked ? "已锁定穿透" : "已解锁可拖") + " · " + (cfg.Topmost ? "置顶开" : "置顶关");
 

@@ -320,6 +320,22 @@ namespace SnowLyricsApp
                 _host.ApplyAndSaveFromSettings(null);
                 UpdateLivePreview();
             }));
+            card3Body.Children.Add(MakeSliderRow("副行字号比例", "%", 35, 70, 2, out _sldSubFontScale, out _runSubFontScaleVal, v =>
+            {
+                double pct = Math.Round(v);
+                _runSubFontScaleVal.Text = ((int)pct).ToString();
+                _host.Config.SubFontScale = pct / 100.0;
+                _host.ApplyAndSaveFromSettings(null);
+                UpdateLivePreview();
+            }));
+            card3Body.Children.Add(MakeSliderRow("歌词行间距", "%", 60, 160, 5, out _sldLineGapScale, out _runLineGapScaleVal, v =>
+            {
+                double pct = Math.Round(v);
+                _runLineGapScaleVal.Text = ((int)pct).ToString();
+                _host.Config.LineGapScale = pct / 100.0;
+                _host.ApplyAndSaveFromSettings(null);
+                UpdateLivePreview();
+            }));
             card3Body.Children.Add(MakeSliderRow("字符间距", " px", -2, 20, 0.5, out _sldLetterSpace, out _runLetterSpaceVal, v =>
             {
                 _runLetterSpaceVal.Text = string.Format("{0:0.0}", v);
@@ -989,7 +1005,13 @@ namespace SnowLyricsApp
                 if (_dotHexGlow != null) _dotHexGlow.SetResourceReference(Ellipse.FillProperty, "AccentBrush");
             }
             if (_previewNext != null)
+            {
+                double subScale = Math.Max(0.35, Math.Min(0.70, cfg.SubFontScale > 0.25 ? cfg.SubFontScale : 0.48));
+                double gapScale = Math.Max(0.60, Math.Min(1.60, cfg.LineGapScale > 0.30 ? cfg.LineGapScale : 1.0));
+                _previewNext.FontSize = Math.Max(10, Math.Min(18, pFs * subScale));
+                _previewNext.Margin = new Thickness(0, Math.Round(6.0 * gapScale), 0, 0);
                 _previewNext.Visibility = cfg.ShowNextLine ? Visibility.Visible : Visibility.Collapsed;
+            }
 
             double gs = cfg.GlowScale >= 0 ? cfg.GlowScale : 1.0;
             if (_previewGlowLayer != null)

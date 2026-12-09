@@ -566,6 +566,8 @@
 
     // Full sync path (track change, line change, settings update, lock/fade toggle)
     setRootVar('--font-size', (s.fontSize || 36) + 'px');
+    setRootVar('--sub-font-scale', String(Math.max(0.35, Math.min(0.70, Number(s.subFontScale) || 0.48))));
+    setRootVar('--line-gap-scale', String(Math.max(0.60, Math.min(1.60, Number(s.lineGapScale) || 1.0))));
 
     const cf = s.customFontFile || "";
     if (cf !== lastCustomFontFile) {

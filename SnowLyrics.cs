@@ -844,7 +844,7 @@ namespace SnowLyricsApp
         [DataMember] public string Theme = "SnowWhite";
         [DataMember] public bool UseWebSkin = true;
         [DataMember] public string WebSkinName = "snow-night";
-        [DataMember] public string PreferredSource = "Folia"; // Folia | Kugou | NetEase | LrcLib
+        [DataMember] public string PreferredSource = "Folia"; // Folia | Kugou | QQMusic | NetEase | LrcLib
         [DataMember] public string GlowLevel = "Normal"; // legacy compat
         [DataMember] public double GlowScale = 1.0;      // 0.0 - 1.5 continuous slider
         [DataMember] public bool Locked = false;
@@ -871,6 +871,8 @@ namespace SnowLyricsApp
         [DataMember] public string WallpaperAdaptMode = "Off"; // Off | AutoContrast | FullHarmony | AlbumArt
         [DataMember] public bool AmbientHalo = false;
         [DataMember] public string ParticleStyle = "Snow"; // Snow | Sunbeam | Firefly | Sakura
+        [DataMember] public double SubFontScale = 0.48;    // 0.35 - 0.70
+        [DataMember] public double LineGapScale = 1.0;     // 0.60 - 1.60
         [DataMember] public string ActivePresetName = "";
     }
 
@@ -1267,6 +1269,8 @@ namespace SnowLyricsApp
         [DataMember] public string Shadow3dStyle = "";
         [DataMember] public double? Shadow3dDepth;
         [DataMember] public string ParticleStyle = "";
+        [DataMember] public double? SubFontScale;
+        [DataMember] public double? LineGapScale;
     }
 
     public class ThemePalette
@@ -1314,6 +1318,7 @@ namespace SnowLyricsApp
         public string KugouId = "";
         public string KugouAccessKey = "";
         public string NetEaseSongId = "";
+        public string QqSongMid = "";
     }
 
     internal static class DCompInterop
@@ -2791,6 +2796,8 @@ namespace SnowLyricsApp
                     { "locked", _cfg.Locked },
                     { "customCss", SanitizeCustomCss(_cfg.CustomCss) },
                     { "fontSize", _cfg.FontSize },
+                    { "subFontScale", Math.Round(Math.Max(0.35, Math.Min(0.70, _cfg.SubFontScale > 0.25 ? _cfg.SubFontScale : 0.48)), 2) },
+                    { "lineGapScale", Math.Round(Math.Max(0.60, Math.Min(1.60, _cfg.LineGapScale > 0.30 ? _cfg.LineGapScale : 1.0)), 2) },
                     { "fontFamily", ResolveWebFontFamily(_cfg.FontFamily) },
                     { "fontWeight", _cfg.FontWeight > 0 ? _cfg.FontWeight : 500 },
                     { "letterSpacing", _cfg.LetterSpacing },
@@ -3034,7 +3041,9 @@ namespace SnowLyricsApp
                 AmbientHalo = c.AmbientHalo,
                 Shadow3dStyle = NormalizeShadow3dStyle(c.Shadow3dStyle),
                 Shadow3dDepth = Math.Round(Math.Max(0.2, Math.Min(2.2, c.Shadow3dDepth > 0.05 ? c.Shadow3dDepth : 1.0)), 2),
-                ParticleStyle = NormalizeParticleStyle(c.ParticleStyle)
+                ParticleStyle = NormalizeParticleStyle(c.ParticleStyle),
+                SubFontScale = Math.Round(Math.Max(0.35, Math.Min(0.70, c.SubFontScale > 0.25 ? c.SubFontScale : 0.48)), 2),
+                LineGapScale = Math.Round(Math.Max(0.60, Math.Min(1.60, c.LineGapScale > 0.30 ? c.LineGapScale : 1.0)), 2)
             };
         }
 
@@ -3655,6 +3664,14 @@ namespace SnowLyricsApp
                 if (!string.IsNullOrWhiteSpace(p.ParticleStyle))
                 {
                     _cfg.ParticleStyle = NormalizeParticleStyle(p.ParticleStyle);
+                }
+                if (p.SubFontScale.HasValue && p.SubFontScale.Value >= 0.25)
+                {
+                    _cfg.SubFontScale = Math.Max(0.35, Math.Min(0.70, p.SubFontScale.Value));
+                }
+                if (p.LineGapScale.HasValue && p.LineGapScale.Value >= 0.30)
+                {
+                    _cfg.LineGapScale = Math.Max(0.60, Math.Min(1.60, p.LineGapScale.Value));
                 }
                 _cfg.ActivePresetName = IOPath.GetFileNameWithoutExtension(filePath) ?? "";
 
@@ -4320,9 +4337,55 @@ namespace SnowLyricsApp
                 }
                 catch { }
 
+                // 3. QQ Music candidates (up to 3)
+                var qqList = new List<LyricCandidateInfo>();
+                try
+                {
+                    string enc = Uri.EscapeDataString(kw);
+                    string qqSearch = HttpGet("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=5&w=" + enc, "https://y.qq.com/");
+                    var qRoot = jss.DeserializeObject(qqSearch) as Dictionary<string, object>;
+                    var qData = (qRoot != null && qRoot.ContainsKey("data")) ? qRoot["data"] as Dictionary<string, object> : null;
+                    var qSong = (qData != null && qData.ContainsKey("song")) ? qData["song"] as Dictionary<string, object> : null;
+                    var qArr = (qSong != null && qSong.ContainsKey("list")) ? qSong["list"] as object[] : null;
+                    if (qArr != null)
+                    {
+                        foreach (var obj in qArr)
+                        {
+                            if (qqList.Count >= 3) break;
+                            var s = obj as Dictionary<string, object>;
+                            if (s == null) continue;
+                            string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
+                            string sname = s.ContainsKey("songname") ? Convert.ToString(s["songname"]) : "";
+                            if (string.IsNullOrEmpty(mid) || string.IsNullOrEmpty(sname)) continue;
+                            int dur = s.ContainsKey("interval") ? Convert.ToInt32(s["interval"]) : 0;
+                            string qArtist = "";
+                            if (s.ContainsKey("singer") && s["singer"] is object[])
+                            {
+                                var sgs = (object[])s["singer"];
+                                if (sgs.Length > 0 && sgs[0] is Dictionary<string, object>)
+                                {
+                                    var a0 = (Dictionary<string, object>)sgs[0];
+                                    if (a0.ContainsKey("name")) qArtist = Convert.ToString(a0["name"]);
+                                }
+                            }
+                            qqList.Add(new LyricCandidateInfo
+                            {
+                                Source = "QQ 音乐",
+                                Badge = "双语 LRC",
+                                Title = sname,
+                                Artist = qArtist,
+                                DurationSec = dur,
+                                QqSongMid = mid
+                            });
+                        }
+                    }
+                }
+                catch { }
+
                 var merged = new List<LyricCandidateInfo>();
-                if (pref == "NetEase") { merged.AddRange(neList); merged.AddRange(kgList); }
-                else { merged.AddRange(kgList); merged.AddRange(neList); }
+                if (pref == "NetEase") { merged.AddRange(neList); merged.AddRange(qqList); merged.AddRange(kgList); }
+                else if (pref == "QQMusic") { merged.AddRange(qqList); merged.AddRange(kgList); merged.AddRange(neList); }
+                else { merged.AddRange(kgList); merged.AddRange(qqList); merged.AddRange(neList); }
                 return merged;
             });
         }
@@ -4390,6 +4453,19 @@ namespace SnowLyricsApp
                                 fetched = new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc, Duration = cand.DurationSec };
                         }
                     }
+                    else if (!string.IsNullOrEmpty(cand.QqSongMid))
+                    {
+                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                        string qqLrc = HttpGet("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + Uri.EscapeDataString(cand.QqSongMid) + "&format=json&nobase64=1", "https://y.qq.com/");
+                        var lrcRoot = jss.DeserializeObject(qqLrc) as Dictionary<string, object>;
+                        if (lrcRoot != null)
+                        {
+                            string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
+                            string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
+                            if (!string.IsNullOrWhiteSpace(lrc) && Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
+                                fetched = new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = cand.DurationSec };
+                        }
+                    }
                 }
                 catch { }
 
@@ -4437,6 +4513,60 @@ namespace SnowLyricsApp
             {
                 try { return Encoding.GetEncoding(936).GetString(raw); }
                 catch { return Encoding.Default.GetString(raw); }
+            }
+        }
+
+        public string GetSuggestedExportLrcFileName()
+        {
+            string title = (_currentTitle ?? "").Trim();
+            string artist = (_currentArtist ?? "").Trim();
+            string raw = string.IsNullOrEmpty(title)
+                ? "SnowLyrics"
+                : (string.IsNullOrEmpty(artist) ? title : (title + " - " + artist));
+            foreach (char ch in IOPath.GetInvalidFileNameChars())
+                raw = raw.Replace(ch, '_');
+            raw = raw.Trim();
+            return (string.IsNullOrEmpty(raw) ? "SnowLyrics" : raw) + ".lrc";
+        }
+
+        public bool ExportCurrentLyricsToLrc(string dstPath)
+        {
+            try
+            {
+                if (_lyrics == null || _lyrics.Count == 0)
+                {
+                    ShowToast("当前没有可导出的同步歌词");
+                    return false;
+                }
+                if (string.IsNullOrWhiteSpace(dstPath)) return false;
+
+                var sb = new StringBuilder();
+                if (!string.IsNullOrWhiteSpace(_currentTitle))
+                    sb.AppendLine("[ti:" + _currentTitle.Trim() + "]");
+                if (!string.IsNullOrWhiteSpace(_currentArtist))
+                    sb.AppendLine("[ar:" + _currentArtist.Trim() + "]");
+                sb.AppendLine("[by:SnowLyrics v8.0]");
+
+                foreach (var line in _lyrics)
+                {
+                    if (line == null || string.IsNullOrWhiteSpace(line.Text)) continue;
+                    double sec = Math.Max(0.0, line.Time);
+                    int min = (int)(sec / 60.0);
+                    double rem = sec - min * 60.0;
+                    string ts = string.Format(CultureInfo.InvariantCulture, "[{0:D2}:{1:00.00}]", min, rem);
+                    sb.AppendLine(ts + line.Text.Trim());
+                    if (!string.IsNullOrWhiteSpace(line.Translation))
+                        sb.AppendLine(ts + line.Translation.Trim());
+                }
+
+                File.WriteAllText(dstPath, sb.ToString(), new UTF8Encoding(false));
+                ShowToast("已导出歌词：" + IOPath.GetFileName(dstPath));
+                return true;
+            }
+            catch
+            {
+                ShowToast("导出 LRC 失败，请检查目标路径权限");
+                return false;
             }
         }
 
@@ -6455,9 +6585,10 @@ namespace SnowLyricsApp
             addQ(cleanTitle);
 
             var order = new List<string>();
-            if (preferredSource == "NetEase") order.AddRange(new[] { "NetEase", "Kugou", "LrcLib" });
-            else if (preferredSource == "LrcLib") order.AddRange(new[] { "LrcLib", "Kugou", "NetEase" });
-            else order.AddRange(new[] { "Kugou", "NetEase", "LrcLib" });
+            if (preferredSource == "NetEase") order.AddRange(new[] { "NetEase", "QQMusic", "Kugou", "LrcLib" });
+            else if (preferredSource == "QQMusic") order.AddRange(new[] { "QQMusic", "Kugou", "NetEase", "LrcLib" });
+            else if (preferredSource == "LrcLib") order.AddRange(new[] { "LrcLib", "QQMusic", "Kugou", "NetEase" });
+            else order.AddRange(new[] { "Kugou", "QQMusic", "NetEase", "LrcLib" });
 
             CachedLyrics best = null;
             foreach (string src in order)
@@ -6467,6 +6598,16 @@ namespace SnowLyricsApp
                 {
                     var r = TryFetchKugou(queries, exactTitle, cleanTitle, cleanArtist, expectedDurSec, ct);
                     if (r != null) { best = r; break; }
+                }
+                else if (src == "QQMusic")
+                {
+                    foreach (string qq in queries.Take(2))
+                    {
+                        if (ct.IsCancellationRequested) return null;
+                        var r = TryFetchQQMusic(qq, exactTitle, cleanTitle, cleanArtist, expectedDurSec, ct);
+                        if (r != null) { best = r; break; }
+                    }
+                    if (best != null) break;
                 }
                 else if (src == "NetEase")
                 {
@@ -6778,6 +6919,90 @@ namespace SnowLyricsApp
                     }
                     if (!string.IsNullOrWhiteSpace(lrc) && RxLrcHasTime.IsMatch(lrc))
                         return new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc };
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        private static string DecodeHtmlEntitiesBasic(string s)
+        {
+            if (string.IsNullOrEmpty(s)) return "";
+            return s.Replace("&apos;", "'")
+                    .Replace("&#39;", "'")
+                    .Replace("&quot;", "\"")
+                    .Replace("&#34;", "\"")
+                    .Replace("&amp;", "&")
+                    .Replace("&lt;", "<")
+                    .Replace("&gt;", ">")
+                    .Replace("&#10;", "\n")
+                    .Replace("&#13;", "");
+        }
+
+        private static CachedLyrics TryFetchQQMusic(string query, string exactTitle, string cleanTitle, string cleanArtist, double expectedDurSec = 0, CancellationToken ct = default(CancellationToken))
+        {
+            try
+            {
+                if (ct.IsCancellationRequested || string.IsNullOrWhiteSpace(query)) return null;
+                string url = "https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=6&w=" + Uri.EscapeDataString(query);
+                string qqSearch = HttpGet(url, "https://y.qq.com/", ct);
+                var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                var root = jss.DeserializeObject(qqSearch) as Dictionary<string, object>;
+                var data = (root != null && root.ContainsKey("data")) ? root["data"] as Dictionary<string, object> : null;
+                var song = (data != null && data.ContainsKey("song")) ? data["song"] as Dictionary<string, object> : null;
+                var list = (song != null && song.ContainsKey("list")) ? song["list"] as object[] : null;
+                if (list == null || list.Length == 0) return null;
+
+                string normExact = NormalizeMatchKey(exactTitle);
+                string normClean = NormalizeMatchKey(cleanTitle);
+                var ranked = new List<Tuple<int, string, double>>();
+                foreach (var obj in list)
+                {
+                    var s = obj as Dictionary<string, object>;
+                    if (s == null) continue;
+                    string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
+                    string name = s.ContainsKey("songname") ? Convert.ToString(s["songname"]) : "";
+                    if (string.IsNullOrEmpty(mid) || string.IsNullOrEmpty(name)) continue;
+
+                    string artistsJoined = "";
+                    if (s.ContainsKey("singer") && s["singer"] is object[])
+                    {
+                        var sgs = (object[])s["singer"];
+                        artistsJoined = string.Join(" ", sgs.OfType<Dictionary<string, object>>()
+                            .Where(a => a.ContainsKey("name"))
+                            .Select(a => Convert.ToString(a["name"])));
+                    }
+
+                    string normName = NormalizeMatchKey(name);
+                    bool exactHit = normName == normExact || normName == normClean;
+                    bool artistHit = IsArtistMatch(artistsJoined, cleanArtist);
+                    if (!string.IsNullOrWhiteSpace(cleanArtist) && !artistHit && !exactHit) continue;
+
+                    int sc = exactHit ? 0 : 4;
+                    if (!string.IsNullOrWhiteSpace(cleanArtist))
+                        sc += artistHit ? -10 : 12;
+
+                    double durSec = s.ContainsKey("interval") ? Convert.ToDouble(s["interval"]) : 0.0;
+                    if (expectedDurSec > 10 && durSec > 10)
+                    {
+                        double diff = Math.Abs(durSec - expectedDurSec);
+                        if (diff <= 6) sc -= 5;
+                        else if (diff > 60 && !artistHit) continue;
+                        else if (diff > 25) sc += 10;
+                    }
+                    ranked.Add(Tuple.Create(sc, mid, durSec));
+                }
+
+                foreach (var entry in ranked.OrderBy(x => x.Item1))
+                {
+                    if (ct.IsCancellationRequested) return null;
+                    string qqLrc = HttpGet("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + Uri.EscapeDataString(entry.Item2) + "&format=json&nobase64=1", "https://y.qq.com/", ct);
+                    var lrcRoot = jss.DeserializeObject(qqLrc) as Dictionary<string, object>;
+                    if (lrcRoot == null) continue;
+                    string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
+                    string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
+                    if (!string.IsNullOrWhiteSpace(lrc) && RxLrcHasTime.IsMatch(lrc))
+                        return new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = entry.Item3 };
                 }
             }
             catch { }
@@ -7231,8 +7456,11 @@ namespace SnowLyricsApp
                         string norm3d = NormalizeShadow3dStyle(_cfg.Shadow3dStyle);
                         _cfg.Shadow3dStyle = norm3d;
                         _cfg.Enable3dCastShadow = !string.Equals(norm3d, "Off", StringComparison.OrdinalIgnoreCase);
+                        _cfg.Shadow3dDepth = 1.0;
                         if (_cfg.Shadow3dDepth < 0.15) _cfg.Shadow3dDepth = 1.0;
                         _cfg.ParticleStyle = NormalizeParticleStyle(_cfg.ParticleStyle);
+                        if (_cfg.SubFontScale < 0.25) _cfg.SubFontScale = 0.48;
+                        if (_cfg.LineGapScale < 0.30) _cfg.LineGapScale = 1.0;
                     }
                     catch (Exception ex)
                     {
