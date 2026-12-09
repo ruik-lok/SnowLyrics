@@ -1,7 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+
+using MediaFontFamily = System.Windows.Media.FontFamily;
 
 namespace SnowLyricsApp
 {
@@ -41,16 +46,28 @@ namespace SnowLyricsApp
 
             // ==================== Card 2: Global Shortcuts ====================
             var card2Body = new StackPanel();
-            card2Body.Children.Add(MakeShortcutRow("Ctrl + Alt + L", "显示 / 隐藏桌面歌词", "全局生效"));
+            var btnResetHotkeys = new Button { Content = "恢复默认", Style = (Style)FindResource("SubtleGhostButtonStyle") };
+            btnResetHotkeys.Click += (s, e) =>
+            {
+                _recordingHotkeyKey = null;
+                _host.ResetDefaultHotkeys();
+                RefreshHotkeyRows();
+            };
+
+            card2Body.Children.Add(MakeEditableShortcutRow("ToggleVisible", "显示 / 隐藏桌面歌词"));
             card2Body.Children.Add(MakeRowDivider());
-            card2Body.Children.Add(MakeShortcutRow("Ctrl + Alt + K", "锁定 / 解锁鼠标点击穿透", "全局生效"));
+            card2Body.Children.Add(MakeEditableShortcutRow("ToggleLock", "锁定 / 解锁鼠标点击穿透"));
             card2Body.Children.Add(MakeRowDivider());
-            card2Body.Children.Add(MakeShortcutRow("Ctrl + Alt + ←", "歌词时间提前 0.5 秒", "全局生效"));
+            card2Body.Children.Add(MakeEditableShortcutRow("OffsetMinus", "歌词时间提前 0.5 秒"));
             card2Body.Children.Add(MakeRowDivider());
-            card2Body.Children.Add(MakeShortcutRow("Ctrl + Alt + →", "歌词时间延后 0.5 秒", "全局生效"));
+            card2Body.Children.Add(MakeEditableShortcutRow("OffsetPlus", "歌词时间延后 0.5 秒"));
+            card2Body.Children.Add(MakeRowDivider());
+            card2Body.Children.Add(MakeEditableShortcutRow("AlignLine", "对齐到当前最近的一句歌词"));
             card2Body.Children.Add(MakeRowDivider());
             card2Body.Children.Add(MakeShortcutRow("鼠标滚轮", "悬停歌词上滚动直接缩放字号", "解锁态"));
-            panel.Children.Add(MakeSectionCard("全局快捷键", "穿透锁定状态下依然生效", card2Body, null, true, false, "keyboard"));
+            card2Body.Children.Add(MakeRowDivider());
+            card2Body.Children.Add(MakeShortcutRow("Alt + 左键拖动", "在桌面上直接 3D 旋转歌词平面", "解锁态"));
+            panel.Children.Add(MakeSectionCard("全局快捷键", "点击组合键按钮即可录制新快捷键，实时检测占用状态", card2Body, btnResetHotkeys, true, true, "keyboard"));
 
             // ==================== Card 3: Cache & Storage ====================
             var card3Body = new StackPanel();
@@ -142,6 +159,153 @@ namespace SnowLyricsApp
             bool hasCache = count > 0;
             _btnClearCache.IsEnabled = hasCache;
             _lblCacheEmptyHint.Visibility = hasCache ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private Grid MakeEditableShortcutRow(string keyName, string desc)
+        {
+            var g = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var descTb = new TextBlock { Text = desc, FontSize = 12.5, VerticalAlignment = VerticalAlignment.Center };
+            descTb.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
+            g.Children.Add(descTb);
+
+            var btn = new Button
+            {
+                Content = _host.GetHotkeyDisplayText(keyName),
+                FontFamily = new MediaFontFamily("Consolas"),
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                Padding = new Thickness(10, 4, 10, 4),
+                MinWidth = 126,
+                Margin = new Thickness(0, 0, 8, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Cursor = Cursors.Hand,
+                ToolTip = "点击后按下新组合键完成修改，按 Esc 取消"
+            };
+            btn.SetResourceReference(Button.BackgroundProperty, "Paper2Brush");
+            btn.SetResourceReference(Button.BorderBrushProperty, "LineStrongBrush");
+            btn.SetResourceReference(Button.ForegroundProperty, "InkBrush");
+            btn.Click += (s, e) =>
+            {
+                _recordingHotkeyKey = keyName;
+                RefreshHotkeyRows();
+                btn.Focus();
+            };
+            btn.LostFocus += (s, e) =>
+            {
+                if (_recordingHotkeyKey == keyName)
+                {
+                    _recordingHotkeyKey = null;
+                    RefreshHotkeyRows();
+                }
+            };
+            btn.PreviewKeyDown += (s, e) =>
+            {
+                if (_recordingHotkeyKey != keyName) return;
+                e.Handled = true;
+                Key k = (e.Key == Key.System) ? e.SystemKey : e.Key;
+                if (k == Key.Escape)
+                {
+                    _recordingHotkeyKey = null;
+                    RefreshHotkeyRows();
+                    return;
+                }
+                if (k == Key.LeftCtrl || k == Key.RightCtrl || k == Key.LeftAlt || k == Key.RightAlt
+                    || k == Key.LeftShift || k == Key.RightShift || k == Key.LWin || k == Key.RWin)
+                {
+                    return;
+                }
+                string token = MapWpfKeyToToken(k);
+                if (string.IsNullOrEmpty(token)) return;
+                var mods = Keyboard.Modifiers;
+                var parts = new List<string>();
+                if ((mods & ModifierKeys.Control) != 0) parts.Add("Ctrl");
+                if ((mods & ModifierKeys.Alt) != 0) parts.Add("Alt");
+                if ((mods & ModifierKeys.Shift) != 0) parts.Add("Shift");
+                if ((mods & ModifierKeys.Windows) != 0) parts.Add("Win");
+                if (parts.Count == 0)
+                {
+                    btn.Content = "需包含 Ctrl/Alt/Shift";
+                    return;
+                }
+                parts.Add(token);
+                string combo = string.Join("+", parts);
+                _recordingHotkeyKey = null;
+                _host.UpdateGlobalHotkey(keyName, combo);
+                RefreshHotkeyRows();
+            };
+            _hotkeyBtns[keyName] = btn;
+            Grid.SetColumn(btn, 1);
+            g.Children.Add(btn);
+
+            var statusPill = new Border
+            {
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(8, 3, 8, 3),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            var statusTb = new TextBlock { FontSize = 11, FontWeight = FontWeights.Medium };
+            statusPill.Child = statusTb;
+            _hotkeyStatusPills[keyName] = statusPill;
+            _hotkeyStatusTexts[keyName] = statusTb;
+            Grid.SetColumn(statusPill, 2);
+            g.Children.Add(statusPill);
+            return g;
+        }
+
+        private static string MapWpfKeyToToken(Key k)
+        {
+            if (k >= Key.A && k <= Key.Z) return k.ToString();
+            if (k >= Key.D0 && k <= Key.D9) return ((int)(k - Key.D0)).ToString();
+            if (k >= Key.NumPad0 && k <= Key.NumPad9) return ((int)(k - Key.NumPad0)).ToString();
+            if (k >= Key.F1 && k <= Key.F12) return k.ToString();
+            if (k == Key.Left) return "Left";
+            if (k == Key.Right) return "Right";
+            if (k == Key.Up) return "Up";
+            if (k == Key.Down) return "Down";
+            if (k == Key.Enter || k == Key.Return) return "Enter";
+            if (k == Key.Space) return "Space";
+            if (k == Key.Home) return "Home";
+            if (k == Key.End) return "End";
+            if (k == Key.PageUp) return "PageUp";
+            if (k == Key.PageDown) return "PageDown";
+            return "";
+        }
+
+        private void RefreshHotkeyRows()
+        {
+            foreach (var kv in _hotkeyBtns)
+            {
+                string keyName = kv.Key;
+                Button btn = kv.Value;
+                bool isRec = string.Equals(_recordingHotkeyKey, keyName, StringComparison.OrdinalIgnoreCase);
+                if (isRec)
+                {
+                    btn.Content = "请按组合键 (Esc取消)...";
+                    btn.SetResourceReference(Button.BackgroundProperty, "AccentSoftBrush");
+                    btn.SetResourceReference(Button.BorderBrushProperty, "AccentBrush");
+                    btn.SetResourceReference(Button.ForegroundProperty, "AccentBrush");
+                }
+                else
+                {
+                    btn.Content = _host.GetHotkeyDisplayText(keyName);
+                    btn.SetResourceReference(Button.BackgroundProperty, "Paper2Brush");
+                    btn.SetResourceReference(Button.BorderBrushProperty, "LineStrongBrush");
+                    btn.SetResourceReference(Button.ForegroundProperty, "InkBrush");
+                }
+                Border pill;
+                TextBlock tb;
+                if (_hotkeyStatusPills.TryGetValue(keyName, out pill) && _hotkeyStatusTexts.TryGetValue(keyName, out tb))
+                {
+                    bool ok = _host.IsHotkeyRegistered(keyName);
+                    tb.Text = ok ? "已生效" : "被占用";
+                    pill.SetResourceReference(Border.BackgroundProperty, ok ? "SuccessSoftBrush" : "DangerHoverBgBrush");
+                    tb.SetResourceReference(TextBlock.ForegroundProperty, ok ? "SuccessBrush" : "DangerBrush");
+                }
+            }
         }
     }
 }

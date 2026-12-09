@@ -48,6 +48,10 @@ namespace SnowLyricsApp
         private readonly Dictionary<string, RadioButton> _adaptRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _shadow3dStyleRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _particleStyleRadios = new Dictionary<string, RadioButton>();
+        private readonly Dictionary<string, Button> _hotkeyBtns = new Dictionary<string, Button>();
+        private readonly Dictionary<string, Border> _hotkeyStatusPills = new Dictionary<string, Border>();
+        private readonly Dictionary<string, TextBlock> _hotkeyStatusTexts = new Dictionary<string, TextBlock>();
+        private string _recordingHotkeyKey = null;
 
         private TextBox _txtHexOn;
         private TextBox _txtHexOnEnd;
@@ -1069,6 +1073,7 @@ namespace SnowLyricsApp
             UpdateLivePreview();
             RefreshLiveStatus();
             RefreshCacheInfo();
+            RefreshHotkeyRows();
             UpdateManualSearchButtonState();
             UpdateRecommendedCardStates();
             _suppressEvents = false;

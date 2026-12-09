@@ -66,6 +66,8 @@ namespace SnowLyricsApp
         public const int WM_HOTKEY = 0x0312;
         public const uint MOD_ALT = 0x0001;
         public const uint MOD_CONTROL = 0x0002;
+        public const uint MOD_SHIFT = 0x0004;
+        public const uint MOD_WIN = 0x0008;
         public const uint MOD_NOREPEAT = 0x4000;
 
         public const int HK_TOGGLE_VISIBLE = 9001;
@@ -348,6 +350,8 @@ namespace SnowLyricsApp
         private static DateTime _cachedWallWriteUtc = DateTime.MinValue;
         private static Bitmap _cachedWallThumb = null;
         private static Bitmap _cachedWorkerBmp = null;
+        private static Bitmap _cachedRegionBmp = null;
+        private static Bitmap _cachedMiniBmp = null;
         private static System.Drawing.Rectangle _lastStaticBounds = System.Drawing.Rectangle.Empty;
         private static string _lastStaticWallPath = "";
         private static DateTime _lastStaticWallWriteUtc = DateTime.MinValue;
@@ -453,52 +457,85 @@ namespace SnowLyricsApp
                             int wh = wrc.Bottom - wrc.Top;
                             if (ww >= 64 && wh >= 64)
                             {
-                                if (_cachedWorkerBmp == null || _cachedWorkerBmp.Width != ww || _cachedWorkerBmp.Height != wh)
+                                int rx = Math.Max(0, Math.Min(ww - 8, targetBounds.Left - wrc.Left));
+                                int ry = Math.Max(0, Math.Min(wh - 8, targetBounds.Top - wrc.Top));
+                                int rw = Math.Max(8, Math.Min(ww - rx, targetBounds.Width));
+                                int rh = Math.Max(8, Math.Min(wh - ry, targetBounds.Height));
+                                if (_cachedMiniBmp == null)
+                                    _cachedMiniBmp = new Bitmap(24, 12, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+
+                                // 1. Fast local BitBlt path: sample only target rectangle instead of full WorkerW screen
+                                try
                                 {
-                                    if (_cachedWorkerBmp != null) { try { _cachedWorkerBmp.Dispose(); } catch { } }
-                                    _cachedWorkerBmp = new Bitmap(ww, wh, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                                }
-                                var full = _cachedWorkerBmp;
-                                bool captured = false;
-                                using (var g = Graphics.FromImage(full))
-                                {
-                                    IntPtr hdc = g.GetHdc();
-                                    try
+                                    if (_cachedRegionBmp == null || _cachedRegionBmp.Width != rw || _cachedRegionBmp.Height != rh)
                                     {
-                                        captured = Win32Helper.PrintWindow(wallHwnd, hdc, Win32Helper.PW_RENDERFULLCONTENT);
-                                        if (!captured)
+                                        if (_cachedRegionBmp != null) { try { _cachedRegionBmp.Dispose(); } catch { } }
+                                        _cachedRegionBmp = new Bitmap(rw, rh, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
+                                    }
+                                    bool localOk = false;
+                                    using (var gr = Graphics.FromImage(_cachedRegionBmp))
+                                    {
+                                        IntPtr hdc = gr.GetHdc();
+                                        try
                                         {
                                             IntPtr wdc = Win32Helper.GetDC(wallHwnd);
                                             if (wdc != IntPtr.Zero)
                                             {
-                                                try { captured = Win32Helper.BitBlt(hdc, 0, 0, ww, wh, wdc, 0, 0, Win32Helper.SRCCOPY); }
+                                                try { localOk = Win32Helper.BitBlt(hdc, 0, 0, rw, rh, wdc, rx, ry, Win32Helper.SRCCOPY); }
                                                 finally { Win32Helper.ReleaseDC(wallHwnd, wdc); }
                                             }
                                         }
+                                        finally { gr.ReleaseHdc(hdc); }
                                     }
-                                    finally { g.ReleaseHdc(hdc); }
+                                    if (localOk)
+                                    {
+                                        using (var gm = Graphics.FromImage(_cachedMiniBmp))
+                                        {
+                                            gm.InterpolationMode = InterpolationMode.Bilinear;
+                                            gm.DrawImage(_cachedRegionBmp, 0, 0, 24, 12);
+                                        }
+                                        if (HasNonZeroPixels(_cachedMiniBmp))
+                                        {
+                                            sampleBmp = _cachedMiniBmp;
+                                            disposeSample = false;
+                                            res.Source = "WorkerW-Local";
+                                        }
+                                    }
                                 }
-                                if (captured)
+                                catch { }
+
+                                // 2. Fallback to full PrintWindow when local BitBlt returns blank (e.g. DWM/layered video wallpaper)
+                                if (sampleBmp == null)
                                 {
-                                    int rx = Math.Max(0, Math.Min(ww - 8, targetBounds.Left - wrc.Left));
-                                    int ry = Math.Max(0, Math.Min(wh - 8, targetBounds.Top - wrc.Top));
-                                    int rw = Math.Max(8, Math.Min(ww - rx, targetBounds.Width));
-                                    int rh = Math.Max(8, Math.Min(wh - ry, targetBounds.Height));
-                                    var mini = new Bitmap(24, 12, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
-                                    using (var gm = Graphics.FromImage(mini))
+                                    if (_cachedWorkerBmp == null || _cachedWorkerBmp.Width != ww || _cachedWorkerBmp.Height != wh)
                                     {
-                                        gm.InterpolationMode = InterpolationMode.Bilinear;
-                                        gm.DrawImage(full, new System.Drawing.Rectangle(0, 0, 24, 12), new System.Drawing.Rectangle(rx, ry, rw, rh), GraphicsUnit.Pixel);
+                                        if (_cachedWorkerBmp != null) { try { _cachedWorkerBmp.Dispose(); } catch { } }
+                                        _cachedWorkerBmp = new Bitmap(ww, wh, System.Drawing.Imaging.PixelFormat.Format24bppRgb);
                                     }
-                                    if (HasNonZeroPixels(mini))
+                                    var full = _cachedWorkerBmp;
+                                    bool captured = false;
+                                    using (var g = Graphics.FromImage(full))
                                     {
-                                        sampleBmp = mini;
-                                        disposeSample = true;
-                                        res.Source = "WorkerW";
+                                        IntPtr hdc = g.GetHdc();
+                                        try
+                                        {
+                                            captured = Win32Helper.PrintWindow(wallHwnd, hdc, Win32Helper.PW_RENDERFULLCONTENT);
+                                        }
+                                        finally { g.ReleaseHdc(hdc); }
                                     }
-                                    else
+                                    if (captured)
                                     {
-                                        mini.Dispose();
+                                        using (var gm = Graphics.FromImage(_cachedMiniBmp))
+                                        {
+                                            gm.InterpolationMode = InterpolationMode.Bilinear;
+                                            gm.DrawImage(full, new System.Drawing.Rectangle(0, 0, 24, 12), new System.Drawing.Rectangle(rx, ry, rw, rh), GraphicsUnit.Pixel);
+                                        }
+                                        if (HasNonZeroPixels(_cachedMiniBmp))
+                                        {
+                                            sampleBmp = _cachedMiniBmp;
+                                            disposeSample = false;
+                                            res.Source = "WorkerW";
+                                        }
                                     }
                                 }
                             }
@@ -873,6 +910,11 @@ namespace SnowLyricsApp
         [DataMember] public string ParticleStyle = "Snow"; // Snow | Sunbeam | Firefly | Sakura
         [DataMember] public double SubFontScale = 0.48;    // 0.35 - 0.70
         [DataMember] public double LineGapScale = 1.0;     // 0.60 - 1.60
+        [DataMember] public string HotkeyToggleVisible = "Ctrl+Alt+L";
+        [DataMember] public string HotkeyToggleLock = "Ctrl+Alt+K";
+        [DataMember] public string HotkeyOffsetMinus = "Ctrl+Alt+Left";
+        [DataMember] public string HotkeyOffsetPlus = "Ctrl+Alt+Right";
+        [DataMember] public string HotkeyAlignLine = "Ctrl+Alt+Enter";
         [DataMember] public string ActivePresetName = "";
     }
 
@@ -4208,6 +4250,181 @@ namespace SnowLyricsApp
             ShowToast(enable ? "已开启开机自启动" : "已关闭开机自启动");
         }
 
+        private readonly Dictionary<string, bool> _hotkeyRegistered = new Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+
+        public static bool TryParseHotkeyString(string combo, out uint mods, out uint vk, out string displayText)
+        {
+            mods = Win32Helper.MOD_NOREPEAT;
+            vk = 0;
+            displayText = "";
+            if (string.IsNullOrWhiteSpace(combo)) return false;
+
+            string[] parts = combo.Split(new char[] { '+' }, StringSplitOptions.RemoveEmptyEntries);
+            bool hasCtrl = false, hasAlt = false, hasShift = false, hasWin = false;
+            string keyToken = "";
+            foreach (string raw in parts)
+            {
+                string t = raw.Trim();
+                string low = t.ToLowerInvariant();
+                if (low == "ctrl" || low == "control") hasCtrl = true;
+                else if (low == "alt") hasAlt = true;
+                else if (low == "shift") hasShift = true;
+                else if (low == "win" || low == "windows") hasWin = true;
+                else keyToken = t;
+            }
+            if (string.IsNullOrEmpty(keyToken)) return false;
+            if (hasCtrl) mods |= Win32Helper.MOD_CONTROL;
+            if (hasAlt) mods |= Win32Helper.MOD_ALT;
+            if (hasShift) mods |= Win32Helper.MOD_SHIFT;
+            if (hasWin) mods |= Win32Helper.MOD_WIN;
+            if ((mods & (Win32Helper.MOD_CONTROL | Win32Helper.MOD_ALT | Win32Helper.MOD_SHIFT | Win32Helper.MOD_WIN)) == 0)
+                return false;
+
+            string kl = keyToken.ToLowerInvariant();
+            string friendlyKey = keyToken.ToUpperInvariant();
+            if (keyToken.Length == 1)
+            {
+                char ch = char.ToUpperInvariant(keyToken[0]);
+                if (ch >= 'A' && ch <= 'Z') { vk = (uint)ch; friendlyKey = ch.ToString(); }
+                else if (ch >= '0' && ch <= '9') { vk = (uint)ch; friendlyKey = ch.ToString(); }
+            }
+            else if (kl.StartsWith("f"))
+            {
+                int fn;
+                if (int.TryParse(kl.Substring(1), out fn) && fn >= 1 && fn <= 12)
+                {
+                    vk = (uint)(0x6F + fn);
+                    friendlyKey = "F" + fn;
+                }
+            }
+            else if (kl == "left" || kl == "←") { vk = 0x25; friendlyKey = "←"; }
+            else if (kl == "up" || kl == "↑") { vk = 0x26; friendlyKey = "↑"; }
+            else if (kl == "right" || kl == "→") { vk = 0x27; friendlyKey = "→"; }
+            else if (kl == "down" || kl == "↓") { vk = 0x28; friendlyKey = "↓"; }
+            else if (kl == "enter" || kl == "return") { vk = 0x0D; friendlyKey = "Enter"; }
+            else if (kl == "space") { vk = 0x20; friendlyKey = "Space"; }
+            else if (kl == "home") { vk = 0x24; friendlyKey = "Home"; }
+            else if (kl == "end") { vk = 0x23; friendlyKey = "End"; }
+            else if (kl == "pageup" || kl == "prior") { vk = 0x21; friendlyKey = "PgUp"; }
+            else if (kl == "pagedown" || kl == "next") { vk = 0x22; friendlyKey = "PgDn"; }
+
+            if (vk == 0) return false;
+            var disp = new List<string>();
+            if (hasCtrl) disp.Add("Ctrl");
+            if (hasAlt) disp.Add("Alt");
+            if (hasShift) disp.Add("Shift");
+            if (hasWin) disp.Add("Win");
+            disp.Add(friendlyKey);
+            displayText = string.Join(" + ", disp);
+            return true;
+        }
+
+        private string GetRawHotkeyConfig(string keyName)
+        {
+            if (string.Equals(keyName, "ToggleVisible", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyToggleVisible;
+            if (string.Equals(keyName, "ToggleLock", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyToggleLock;
+            if (string.Equals(keyName, "OffsetMinus", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyOffsetMinus;
+            if (string.Equals(keyName, "OffsetPlus", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyOffsetPlus;
+            if (string.Equals(keyName, "AlignLine", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyAlignLine;
+            return "";
+        }
+
+        public bool IsHotkeyRegistered(string keyName)
+        {
+            bool ok;
+            return _hotkeyRegistered.TryGetValue(keyName ?? "", out ok) && ok;
+        }
+
+        public string GetHotkeyDisplayText(string keyName)
+        {
+            uint m, k;
+            string disp;
+            string raw = GetRawHotkeyConfig(keyName);
+            if (TryParseHotkeyString(raw, out m, out k, out disp)) return disp;
+            return string.IsNullOrWhiteSpace(raw) ? "未设置" : raw;
+        }
+
+        private void ReloadGlobalHotkeys(bool showBalloonOnConflict)
+        {
+            if (_hwndSource == null || _hwndSource.Handle == IntPtr.Zero) return;
+            IntPtr h = _hwndSource.Handle;
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_TOGGLE_VISIBLE);
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_TOGGLE_LOCK);
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_MINUS);
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_PLUS);
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_ALIGN_LINE);
+
+            var items = new Tuple<string, int, string>[]
+            {
+                Tuple.Create("ToggleVisible", Win32Helper.HK_TOGGLE_VISIBLE, _cfg.HotkeyToggleVisible),
+                Tuple.Create("ToggleLock", Win32Helper.HK_TOGGLE_LOCK, _cfg.HotkeyToggleLock),
+                Tuple.Create("OffsetMinus", Win32Helper.HK_OFFSET_MINUS, _cfg.HotkeyOffsetMinus),
+                Tuple.Create("OffsetPlus", Win32Helper.HK_OFFSET_PLUS, _cfg.HotkeyOffsetPlus),
+                Tuple.Create("AlignLine", Win32Helper.HK_ALIGN_LINE, _cfg.HotkeyAlignLine)
+            };
+
+            var failedHotkeys = new List<string>();
+            foreach (var it in items)
+            {
+                uint mods, vk;
+                string disp;
+                bool ok = false;
+                if (TryParseHotkeyString(it.Item3, out mods, out vk, out disp))
+                    ok = Win32Helper.RegisterHotKey(h, it.Item2, mods, vk);
+                else
+                    disp = it.Item3 ?? "";
+                _hotkeyRegistered[it.Item1] = ok;
+                if (!ok && !string.IsNullOrEmpty(disp))
+                    failedHotkeys.Add(disp);
+            }
+
+            if (showBalloonOnConflict && failedHotkeys.Count > 0 && _trayIcon != null)
+            {
+                try
+                {
+                    _trayIcon.ShowBalloonTip(4000, "SnowLyrics 热键冲突",
+                        "以下快捷键被其他程序占用：" + string.Join("、", failedHotkeys),
+                        WinForms.ToolTipIcon.Warning);
+                }
+                catch { }
+            }
+        }
+
+        public bool UpdateGlobalHotkey(string keyName, string comboText)
+        {
+            uint mods, vk;
+            string disp;
+            if (!TryParseHotkeyString(comboText, out mods, out vk, out disp))
+            {
+                ShowToast("请使用带修饰键（如 Ctrl / Alt / Shift）的有效组合键");
+                return false;
+            }
+            if (string.Equals(keyName, "ToggleVisible", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyToggleVisible = comboText;
+            else if (string.Equals(keyName, "ToggleLock", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyToggleLock = comboText;
+            else if (string.Equals(keyName, "OffsetMinus", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyOffsetMinus = comboText;
+            else if (string.Equals(keyName, "OffsetPlus", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyOffsetPlus = comboText;
+            else if (string.Equals(keyName, "AlignLine", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyAlignLine = comboText;
+            else return false;
+
+            SaveConfig();
+            ReloadGlobalHotkeys(false);
+            bool ok = IsHotkeyRegistered(keyName);
+            ShowToast(ok ? ("快捷键已更新：" + disp) : ("热键 " + disp + " 被其他程序占用"));
+            return ok;
+        }
+
+        public void ResetDefaultHotkeys()
+        {
+            _cfg.HotkeyToggleVisible = "Ctrl+Alt+L";
+            _cfg.HotkeyToggleLock = "Ctrl+Alt+K";
+            _cfg.HotkeyOffsetMinus = "Ctrl+Alt+Left";
+            _cfg.HotkeyOffsetPlus = "Ctrl+Alt+Right";
+            _cfg.HotkeyAlignLine = "Ctrl+Alt+Enter";
+            SaveConfig();
+            ReloadGlobalHotkeys(false);
+            ShowToast("已恢复默认全局快捷键");
+        }
+
         public void RefetchCurrentLyrics()
         {
             if (!string.IsNullOrEmpty(_currentTitle))
@@ -4941,23 +5158,7 @@ namespace SnowLyricsApp
                 Win32Helper.ForceShow(h, _cfg.Topmost);
 
                 // Register global hotkeys and report conflicts cleanly via tray balloon
-                uint mods = Win32Helper.MOD_CONTROL | Win32Helper.MOD_ALT | Win32Helper.MOD_NOREPEAT;
-                var failedHotkeys = new List<string>();
-                if (!Win32Helper.RegisterHotKey(h, Win32Helper.HK_TOGGLE_VISIBLE, mods, 0x4C)) failedHotkeys.Add("Ctrl+Alt+L");
-                if (!Win32Helper.RegisterHotKey(h, Win32Helper.HK_TOGGLE_LOCK, mods, 0x4B)) failedHotkeys.Add("Ctrl+Alt+K");
-                if (!Win32Helper.RegisterHotKey(h, Win32Helper.HK_OFFSET_MINUS, mods, 0x25)) failedHotkeys.Add("Ctrl+Alt+←");
-                if (!Win32Helper.RegisterHotKey(h, Win32Helper.HK_OFFSET_PLUS, mods, 0x27)) failedHotkeys.Add("Ctrl+Alt+→");
-                if (!Win32Helper.RegisterHotKey(h, Win32Helper.HK_ALIGN_LINE, mods, 0x0D)) failedHotkeys.Add("Ctrl+Alt+Enter");
-                if (failedHotkeys.Count > 0 && _trayIcon != null)
-                {
-                    try
-                    {
-                        _trayIcon.ShowBalloonTip(4000, "SnowLyrics 热键冲突",
-                            "以下快捷键被其他程序占用：" + string.Join("、", failedHotkeys),
-                            WinForms.ToolTipIcon.Warning);
-                    }
-                    catch { }
-                }
+                ReloadGlobalHotkeys(true);
             }
             _renderTimer.Start();
             _smtcTimer.Start();
@@ -7456,11 +7657,15 @@ namespace SnowLyricsApp
                         string norm3d = NormalizeShadow3dStyle(_cfg.Shadow3dStyle);
                         _cfg.Shadow3dStyle = norm3d;
                         _cfg.Enable3dCastShadow = !string.Equals(norm3d, "Off", StringComparison.OrdinalIgnoreCase);
-                        _cfg.Shadow3dDepth = 1.0;
                         if (_cfg.Shadow3dDepth < 0.15) _cfg.Shadow3dDepth = 1.0;
                         _cfg.ParticleStyle = NormalizeParticleStyle(_cfg.ParticleStyle);
                         if (_cfg.SubFontScale < 0.25) _cfg.SubFontScale = 0.48;
                         if (_cfg.LineGapScale < 0.30) _cfg.LineGapScale = 1.0;
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyToggleVisible)) _cfg.HotkeyToggleVisible = "Ctrl+Alt+L";
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyToggleLock)) _cfg.HotkeyToggleLock = "Ctrl+Alt+K";
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyOffsetMinus)) _cfg.HotkeyOffsetMinus = "Ctrl+Alt+Left";
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyOffsetPlus)) _cfg.HotkeyOffsetPlus = "Ctrl+Alt+Right";
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyAlignLine)) _cfg.HotkeyAlignLine = "Ctrl+Alt+Enter";
                     }
                     catch (Exception ex)
                     {
