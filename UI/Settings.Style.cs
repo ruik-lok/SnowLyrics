@@ -31,6 +31,7 @@ namespace SnowLyricsApp
                 Padding = new Thickness(18, 12, 18, 14),
                 Margin = new Thickness(0, 0, 6, 14)
             };
+            _previewCardBorder = previewCard;
             previewCard.SetResourceReference(Border.BackgroundProperty, "PreviewBgBrush");
             previewCard.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
 
@@ -40,6 +41,7 @@ namespace SnowLyricsApp
 
             var pvHeader = new Grid { Margin = new Thickness(0, 0, 0, 8) };
             pvHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            pvHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             pvHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
             var pvCap = new TextBlock
@@ -51,6 +53,26 @@ namespace SnowLyricsApp
             };
             pvCap.SetResourceReference(TextBlock.ForegroundProperty, "LyricOffBrush");
             pvHeader.Children.Add(pvCap);
+
+            _btnPreviewBackdrop = new Button
+            {
+                Content = "🌙 暗夜底板",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(8, 2, 8, 2),
+                FontSize = 11,
+                Margin = new Thickness(0, 0, 6, 0),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _btnPreviewBackdrop.SetResourceReference(Button.ForegroundProperty, "LyricOnBrush");
+            _btnPreviewBackdrop.SetResourceReference(Button.BackgroundProperty, "PreviewPillBgBrush");
+            _btnPreviewBackdrop.Click += (s, e) =>
+            {
+                _previewLightSky = !_previewLightSky;
+                _btnPreviewBackdrop.Content = _previewLightSky ? "☀ 晴空底板" : "🌙 暗夜底板";
+                UpdateLivePreview();
+            };
+            Grid.SetColumn(_btnPreviewBackdrop, 1);
+            pvHeader.Children.Add(_btnPreviewBackdrop);
 
             var fontPill = new Border
             {
@@ -67,7 +89,7 @@ namespace SnowLyricsApp
             };
             _lblActiveFontBadge.SetResourceReference(TextBlock.ForegroundProperty, "LyricOnBrush");
             fontPill.Child = _lblActiveFontBadge;
-            Grid.SetColumn(fontPill, 1);
+            Grid.SetColumn(fontPill, 2);
             pvHeader.Children.Add(fontPill);
             pvOuter.Children.Add(pvHeader);
 
@@ -905,6 +927,12 @@ namespace SnowLyricsApp
             if (_previewGlowLayer != null) _previewGlowLayer.FontWeight = fw;
             _previewSung.FontWeight = fw;
 
+            if (_previewCardBorder != null)
+            {
+                _previewCardBorder.SetResourceReference(Border.BackgroundProperty, _previewLightSky ? "PreviewSkyBgBrush" : "PreviewBgBrush");
+                _previewCardBorder.SetResourceReference(Border.BorderBrushProperty, _previewLightSky ? "PreviewSkyBorderBrush" : "LineBrush");
+            }
+
             if (cfg.UseCustomColors)
             {
                 try
@@ -941,7 +969,11 @@ namespace SnowLyricsApp
                         var cGl = (System.Windows.Media.Color)ColorConverter.ConvertFromString(cfg.CustomGlowColor);
                         var bGl = new SolidColorBrush(cGl);
                         bGl.Freeze();
-                        if (_previewGlowLayer != null) _previewGlowLayer.Foreground = bGl;
+                        if (_previewGlowLayer != null)
+                        {
+                            if (_previewLightSky) _previewGlowLayer.SetResourceReference(TextBlock.ForegroundProperty, "PreviewSkyShadowBrush");
+                            else _previewGlowLayer.Foreground = bGl;
+                        }
                         if (_dotHexGlow != null) _dotHexGlow.Fill = bGl;
                     }
                 }
@@ -951,7 +983,7 @@ namespace SnowLyricsApp
             {
                 _previewSung.SetResourceReference(TextBlock.ForegroundProperty, "LyricOnBrush");
                 _previewUnsung.SetResourceReference(TextBlock.ForegroundProperty, "LyricOffBrush");
-                if (_previewGlowLayer != null) _previewGlowLayer.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                if (_previewGlowLayer != null) _previewGlowLayer.SetResourceReference(TextBlock.ForegroundProperty, _previewLightSky ? "PreviewSkyShadowBrush" : "AccentBrush");
                 if (_dotHexOn != null) _dotHexOn.SetResourceReference(Ellipse.FillProperty, "LyricOnBrush");
                 if (_dotHexOnEnd != null) _dotHexOnEnd.SetResourceReference(Ellipse.FillProperty, "AccentBrush");
                 if (_dotHexGlow != null) _dotHexGlow.SetResourceReference(Ellipse.FillProperty, "AccentBrush");
@@ -961,7 +993,7 @@ namespace SnowLyricsApp
 
             double gs = cfg.GlowScale >= 0 ? cfg.GlowScale : 1.0;
             if (_previewGlowLayer != null)
-                _previewGlowLayer.Opacity = gs <= 0.01 ? 0.0 : Math.Min(0.65, 0.36 * gs) * cfg.Opacity;
+                _previewGlowLayer.Opacity = _previewLightSky ? 0.55 : (gs <= 0.01 ? 0.0 : Math.Min(0.65, 0.36 * gs) * cfg.Opacity);
             _previewSung.Opacity = cfg.Opacity;
             _previewUnsung.Opacity = cfg.Opacity * (cfg.UnsungOpacity > 0.05 ? cfg.UnsungOpacity : 0.54);
         }

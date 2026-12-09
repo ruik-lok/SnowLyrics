@@ -106,6 +106,11 @@
   let guide3dState = false;
   let cast3dState = false;
   let shadow3dStyle = "float";
+  let particleStyle = "snow";
+  let curTiltY = 0;
+  let curTiltX = 0;
+  let curTiltZ = 0;
+  let tiltDrag = null;
   let lastReflectKey = "";
   let lastCastKey = "";
   let lastBackdropKey = "off";
@@ -117,11 +122,59 @@
   };
 
   const stage = $('stage');
+  function postTilt3d(ty, tx, isFinal) {
+    if (window.chrome && window.chrome.webview) {
+      window.chrome.webview.postMessage({
+        action: 'setTilt3d',
+        tiltY: Number(ty.toFixed(1)),
+        tiltX: Number(tx.toFixed(1)),
+        final: !!isFinal
+      });
+    }
+  }
   if (stage) {
     stage.addEventListener('mousedown', e => {
-      if (e.button === 0 && !e.target.closest('.toolbar')) window.send('drag');
+      if (e.button === 0 && !e.target.closest('.toolbar')) {
+        if (e.altKey && !lockedState) {
+          e.preventDefault();
+          tiltDrag = {
+            startX: e.clientX,
+            startY: e.clientY,
+            baseTy: curTiltY,
+            baseTx: curTiltX,
+            lastTy: curTiltY,
+            lastTx: curTiltX,
+            lastSent: 0
+          };
+          document.body.classList.add('has-3d', 'show-3d-guide');
+        } else {
+          window.send('drag');
+        }
+      }
     });
   }
+  window.addEventListener('mousemove', e => {
+    if (!tiltDrag) return;
+    const nextTy = Math.max(-35, Math.min(35, tiltDrag.baseTy + (e.clientX - tiltDrag.startX) * 0.24));
+    const nextTx = Math.max(-25, Math.min(25, tiltDrag.baseTx - (e.clientY - tiltDrag.startY) * 0.22));
+    tiltDrag.lastTy = nextTy;
+    tiltDrag.lastTx = nextTx;
+    curTiltY = nextTy;
+    curTiltX = nextTx;
+    setRootVar('--tilt-y', nextTy.toFixed(1) + 'deg');
+    setRootVar('--tilt-x', nextTx.toFixed(1) + 'deg');
+    const nowMs = performance.now();
+    if (nowMs - tiltDrag.lastSent >= 45) {
+      tiltDrag.lastSent = nowMs;
+      postTilt3d(nextTy, nextTx, false);
+    }
+  });
+  window.addEventListener('mouseup', () => {
+    if (!tiltDrag) return;
+    const td = tiltDrag;
+    tiltDrag = null;
+    postTilt3d(td.lastTy, td.lastTx, true);
+  });
   // Auto-inject #romaji phonetic line above #currentWrap and #currentShadow behind #currentText
   let romajiEl = $('romaji');
   const curWrapInit = $('currentWrap');
@@ -450,6 +503,8 @@
     vy: 0.0008 + Math.random() * 0.0014,
     vx: (Math.random() - 0.5) * 0.0005,
     phase: Math.random() * Math.PI * 2,
+    rot: Math.random() * Math.PI * 2,
+    vrot: (Math.random() - 0.5) * 0.032,
     a: 0.14 + Math.random() * 0.32
   })) : [];
 
@@ -589,6 +644,11 @@
     const ty = Number(s.tiltY) || 0;
     const tx = Number(s.tiltX) || 0;
     const tz = Number(s.tiltZ) || 0;
+    if (!tiltDrag) {
+      curTiltY = ty;
+      curTiltX = tx;
+      curTiltZ = tz;
+    }
     const tiltKey = `${ty.toFixed(1)}|${tx.toFixed(1)}|${tz.toFixed(1)}`;
     if (tiltKey !== lastTiltKey) {
       lastTiltKey = tiltKey;
@@ -675,15 +735,22 @@
 
     const adaptMode = (s.backdropAdapt || 'off').toLowerCase();
     if (btnAdaptCycle) {
-      btnAdaptCycle.textContent = adaptMode === 'harmony' ? '壁纸:全彩' : (adaptMode === 'contrast' ? '壁纸:对比' : '壁纸:关');
+      btnAdaptCycle.textContent = adaptMode === 'album'
+        ? '壁纸:封面'
+        : (adaptMode === 'harmony' ? '壁纸:全彩' : (adaptMode === 'contrast' ? '壁纸:对比' : '壁纸:关'));
     }
     const bdTone = (s.backdropTone || 'dark').toLowerCase();
     const bdRgb = s.backdropRgb || '64,148,226';
     const bdShadowRgb = s.backdropShadowRgb || '14,34,64';
-    const bdKey = `${adaptMode}|${bdTone}|${bdRgb}|${bdShadowRgb}|${s.useCustomColors ? 1 : 0}|${s.customGlow || ''}`;
+    const albumFlag = s.albumHasColors ? 1 : 0;
+    const albumOn = s.albumOn || '';
+    const albumEnd = s.albumEnd || '';
+    const albumGlow = s.albumGlow || '';
+    const albumPrgb = s.albumParticleRgb || '';
+    const bdKey = `${adaptMode}|${bdTone}|${bdRgb}|${bdShadowRgb}|${s.useCustomColors ? 1 : 0}|${s.customGlow || ''}|${albumFlag}|${albumOn}|${albumEnd}|${albumGlow}`;
     if (bdKey !== lastBackdropKey) {
       lastBackdropKey = bdKey;
-      if (adaptMode === 'contrast' || adaptMode === 'harmony') {
+      if (adaptMode === 'contrast' || adaptMode === 'harmony' || adaptMode === 'album') {
         setBodyData('backdrop', bdTone);
         setRootVar('--backdrop-rgb', bdRgb);
         setRootVar('--backdrop-shadow-rgb', bdShadowRgb);
@@ -692,7 +759,23 @@
           setRootVar('--backdrop-extrude-dark-rgb', `${Math.round(sParts[0] * 0.58)}, ${Math.round(sParts[1] * 0.58)}, ${Math.round(sParts[2] * 0.58)}`);
         }
         setRootVar('--halo-rgb', bdShadowRgb);
-        if (adaptMode === 'harmony') {
+        if (adaptMode === 'album') {
+          if (albumFlag && albumOn && albumEnd) {
+            setRootVar('--lyric-on', albumOn);
+            setRootVar('--lyric-on-end', albumEnd);
+            if (albumGlow) setRootVar('--glow-color', albumGlow);
+            if (albumPrgb) {
+              setRootVar('--particle-rgb', albumPrgb);
+              cachedRgb = albumPrgb;
+            }
+            gradStartHex = albumOn;
+            gradEndHex = albumEnd;
+            useGrad = true;
+          } else {
+            removeRootVar('--particle-rgb');
+            cachedRgb = baseParticleRgbStr;
+          }
+        } else if (adaptMode === 'harmony') {
           const parts = bdRgb.split(',').map(n => Math.max(0, Math.min(255, parseInt(n, 10) || 0)));
           if (parts.length === 3) {
             if (!s.useCustomColors || !s.customGlow) {
@@ -733,6 +816,13 @@
         removeRootVar('--particle-rgb');
         cachedRgb = baseParticleRgbStr;
       }
+    } else if (adaptMode === 'album' && albumFlag && albumOn && albumEnd) {
+      setRootVar('--lyric-on', albumOn);
+      setRootVar('--lyric-on-end', albumEnd);
+      if (albumGlow) setRootVar('--glow-color', albumGlow);
+      gradStartHex = albumOn;
+      gradEndHex = albumEnd;
+      useGrad = true;
     }
 
     if (currentAnim === 'still') {
@@ -758,6 +848,11 @@
     const layout = (s.lyricLayout || 'Dual').toLowerCase();
     const showPrevEffective = !!s.showPrev;
     const showNextEffective = !!s.showNext;
+
+    const nextParticleStyle = String(s.particleStyle || 'snow').toLowerCase();
+    if (nextParticleStyle !== particleStyle) {
+      particleStyle = nextParticleStyle;
+    }
 
     const nextParticles = s.enableParticles !== false;
     const snowCanvas = $('snow');
@@ -1171,27 +1266,89 @@
       ctx.clearRect(0, 0, c.width, c.height);
       const moodBoost = displayAudio > 0.35 ? (1 + (displayAudio - 0.35) * 1.45) : (0.78 + displayAudio * 0.6);
       const isLumiereAnim = currentAnim === 'folialumiere';
+      const activePStyle = isLumiereAnim && particleStyle === 'snow' ? 'firefly' : particleStyle;
       const isLightBd = document.body.dataset.backdrop === 'light';
-      const particleRgb = isLumiereAnim ? '255, 232, 186' : (isLightBd ? '255, 255, 255' : cachedRgb);
+      const particleRgb = activePStyle === 'firefly'
+        ? '255, 232, 133'
+        : (activePStyle === 'sakura'
+          ? '255, 198, 222'
+          : (activePStyle === 'sunbeam'
+            ? (isLightBd ? '255, 255, 255' : '226, 244, 255')
+            : (isLightBd ? '255, 255, 255' : cachedRgb)));
+
       for (const f of flakes) {
-        if (isLumiereAnim) {
-          f.y -= f.vy * 0.7 * moodBoost;
+        f.phase += (activePStyle === 'firefly' ? 0.032 : 0.016) * moodBoost;
+        f.rot = (f.rot || 0) + (f.vrot || 0.015) * moodBoost;
+        if (activePStyle === 'firefly') {
+          f.y -= f.vy * 0.55 * moodBoost;
+          f.x += (f.vx + Math.sin(f.phase * 1.35) * 0.00065) * moodBoost;
           if (f.y < -0.02) { f.y = 1.02; f.x = Math.random(); }
+        } else if (activePStyle === 'sunbeam') {
+          f.y -= f.vy * 0.38 * moodBoost;
+          f.x += (Math.abs(f.vx) + 0.00032 + Math.sin(f.phase) * 0.00018) * moodBoost;
+          if (f.y < -0.04) { f.y = 1.04; f.x = Math.random(); }
+        } else if (activePStyle === 'sakura') {
+          f.y += f.vy * 0.92 * moodBoost;
+          f.x += (f.vx * 1.15 + Math.sin(f.phase * 0.9) * 0.00072) * moodBoost;
+          if (f.y > 1.04) { f.y = -0.04; f.x = Math.random(); }
         } else {
           f.y += f.vy * moodBoost;
+          f.x += (f.vx + Math.sin(f.phase) * 0.00026) * moodBoost;
           if (f.y > 1.02) { f.y = -0.02; f.x = Math.random(); }
         }
-        f.phase += 0.016 * moodBoost;
-        f.x += (f.vx + Math.sin(f.phase) * 0.00026) * moodBoost;
-        if (f.x < 0) f.x = 1;
-        if (f.x > 1) f.x = 0;
+        if (f.x < -0.02) f.x = 1.02;
+        if (f.x > 1.02) f.x = -0.02;
+
+        const px = f.x * c.width;
+        const py = f.y * c.height;
         const rad = f.r * (1 + displayAudio * 0.28) * dpr;
         const rawAlpha = f.a * (0.9 + displayAudio * 0.65);
-        const alpha = Math.min(isLightBd && !isLumiereAnim ? 0.64 : 0.85, isLightBd && !isLumiereAnim ? rawAlpha * 0.82 : rawAlpha);
-        ctx.beginPath();
-        ctx.arc(f.x * c.width, f.y * c.height, rad, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(${particleRgb}, ${alpha.toFixed(3)})`;
-        ctx.fill();
+
+        if (activePStyle === 'sunbeam') {
+          const bRad = rad * 4.4;
+          const bAlpha = Math.min(0.32, rawAlpha * (0.34 + 0.18 * Math.sin(f.phase)));
+          const grad = ctx.createRadialGradient(px, py, 0, px, py, bRad);
+          grad.addColorStop(0, `rgba(${particleRgb}, ${bAlpha.toFixed(3)})`);
+          grad.addColorStop(0.55, `rgba(${particleRgb}, ${(bAlpha * 0.36).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${particleRgb}, 0)`);
+          ctx.beginPath();
+          ctx.arc(px, py, bRad, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+        } else if (activePStyle === 'firefly') {
+          const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(f.phase * 1.8));
+          const fAlpha = Math.min(0.92, rawAlpha * 1.45 * pulse);
+          const haloRad = rad * 2.8;
+          const grad = ctx.createRadialGradient(px, py, 0, px, py, haloRad);
+          grad.addColorStop(0, `rgba(255, 248, 198, ${fAlpha.toFixed(3)})`);
+          grad.addColorStop(0.4, `rgba(${particleRgb}, ${(fAlpha * 0.55).toFixed(3)})`);
+          grad.addColorStop(1, `rgba(${particleRgb}, 0)`);
+          ctx.beginPath();
+          ctx.arc(px, py, haloRad, 0, Math.PI * 2);
+          ctx.fillStyle = grad;
+          ctx.fill();
+        } else if (activePStyle === 'sakura') {
+          const pAlpha = Math.min(0.76, rawAlpha * 1.15);
+          const pw = rad * 2.2;
+          const ph = rad * 1.25;
+          ctx.save();
+          ctx.translate(px, py);
+          ctx.rotate(f.rot);
+          ctx.beginPath();
+          ctx.moveTo(-pw, 0);
+          ctx.quadraticCurveTo(0, -ph, pw, 0);
+          ctx.quadraticCurveTo(0, ph, -pw, 0);
+          ctx.closePath();
+          ctx.fillStyle = `rgba(${particleRgb}, ${pAlpha.toFixed(3)})`;
+          ctx.fill();
+          ctx.restore();
+        } else {
+          const alpha = Math.min(isLightBd ? 0.64 : 0.85, isLightBd ? rawAlpha * 0.82 : rawAlpha);
+          ctx.beginPath();
+          ctx.arc(px, py, rad, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(${particleRgb}, ${alpha.toFixed(3)})`;
+          ctx.fill();
+        }
       }
     }
 

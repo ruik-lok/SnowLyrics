@@ -18,7 +18,8 @@ namespace SnowLyricsApp
             var adaptItems = new List<Tuple<string, string>>
             {
                 Tuple.Create("明暗自适应", "AutoContrast"),
-                Tuple.Create("取色融合", "FullHarmony")
+                Tuple.Create("壁纸取色融合", "FullHarmony"),
+                Tuple.Create("专辑封面流光", "AlbumArt")
             };
             var segAdapt = MakeSegmentedControl(adaptItems, "WallpaperAdaptGroup", _adaptRadios, mode =>
             {
@@ -327,18 +328,43 @@ namespace SnowLyricsApp
                 btnReset3d));
 
             // ==================== Module 3: Ambient Particles ====================
+            var particlesBody = new StackPanel();
+            var particleItems = new List<Tuple<string, string>>
+            {
+                Tuple.Create("雪夜微尘", "Snow"),
+                Tuple.Create("晴空浮光", "Sunbeam"),
+                Tuple.Create("夏夜萤火", "Firefly"),
+                Tuple.Create("落樱花瓣", "Sakura")
+            };
+            var particleLabelMap = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                { "Snow", "雪夜微尘" },
+                { "Sunbeam", "晴空浮光" },
+                { "Firefly", "夏夜萤火" },
+                { "Sakura", "落樱花瓣" }
+            };
+            var segParticles = MakeSegmentedControl(particleItems, "ParticleStyleGroup", _particleStyleRadios, ps =>
+            {
+                _host.Config.ParticleStyle = ps;
+                string pLbl;
+                if (!particleLabelMap.TryGetValue(ps, out pLbl)) pLbl = ps;
+                _host.ApplyAndSaveFromSettings("氛围粒子：" + pLbl);
+            }, false, true);
+            particlesBody.Children.Add(MakeFormRow("粒子主题", segParticles, 8));
+
             var particlesNote = new TextBlock
             {
-                Text = "已在歌词透明背景叠加柔和飘雪与星尘微粒，色系会随当前皮肤或壁纸主色自动融合。",
-                FontSize = 12,
-                LineHeight = 18,
+                Text = "已在歌词透明背景叠加轻盈氛围粒子，色系会随当前皮肤、壁纸主色或专辑封面自动融合。",
+                FontSize = 11.5,
+                LineHeight = 17,
                 TextWrapping = TextWrapping.Wrap
             };
-            particlesNote.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+            particlesNote.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            particlesBody.Children.Add(particlesNote);
             panel.Children.Add(MakeToggleModuleCard(
                 "飘雪 / 星尘氛围粒子",
-                "在透明舞台背后叠加轻盈飘雪微尘，适合雪夜与风景壁纸",
-                particlesNote,
+                "切换雪夜微尘、晴空浮光、夏夜萤火或落樱花瓣",
+                particlesBody,
                 "snowflake",
                 _host.Config.EnableParticles,
                 on =>

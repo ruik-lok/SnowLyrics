@@ -47,6 +47,7 @@ namespace SnowLyricsApp
         private readonly Dictionary<string, RadioButton> _sourceRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _adaptRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _shadow3dStyleRadios = new Dictionary<string, RadioButton>();
+        private readonly Dictionary<string, RadioButton> _particleStyleRadios = new Dictionary<string, RadioButton>();
 
         private TextBox _txtHexOn;
         private TextBox _txtHexOnEnd;
@@ -71,6 +72,9 @@ namespace SnowLyricsApp
         private string _cachedPreviewFontKey = "";
         private MediaFontFamily _cachedPreviewFontFam;
 
+        private Border _previewCardBorder;
+        private Button _btnPreviewBackdrop;
+        private bool _previewLightSky = false;
         private TextBlock _previewUnsung;
         private TextBlock _previewGlowLayer;
         private TextBlock _previewSung;
@@ -353,6 +357,11 @@ namespace SnowLyricsApp
     <Color x:Key=""DangerHoverBgColor"">#14FF3B30</Color>
     <Color x:Key=""PreviewBgStartColor"">#0F1A2B</Color>
     <Color x:Key=""PreviewBgEndColor"">#0A111C</Color>
+    <Color x:Key=""PreviewSkyStartColor"">#1A82EC</Color>
+    <Color x:Key=""PreviewSkyMidColor"">#64C6FF</Color>
+    <Color x:Key=""PreviewSkyEndColor"">#C2EEFF</Color>
+    <Color x:Key=""PreviewSkyBorderColor"">#74C0F6</Color>
+    <Color x:Key=""PreviewSkyShadowColor"">#0E3468</Color>
     <Color x:Key=""PreviewPillBgColor"">#2EFFFFFF</Color>
     <Color x:Key=""PalSkinDotColor"">#8C9EB4</Color>
     <Color x:Key=""LyricOnColor"">#EAF3FF</Color>
@@ -465,6 +474,14 @@ namespace SnowLyricsApp
         <GradientStop Color=""{StaticResource PreviewBgStartColor}"" Offset=""0""/>
         <GradientStop Color=""{StaticResource PreviewBgEndColor}"" Offset=""1""/>
     </LinearGradientBrush>
+
+    <LinearGradientBrush x:Key=""PreviewSkyBgBrush"" StartPoint=""0,0"" EndPoint=""1,0.9"">
+        <GradientStop Color=""{StaticResource PreviewSkyStartColor}"" Offset=""0""/>
+        <GradientStop Color=""{StaticResource PreviewSkyMidColor}"" Offset=""0.52""/>
+        <GradientStop Color=""{StaticResource PreviewSkyEndColor}"" Offset=""1""/>
+    </LinearGradientBrush>
+    <SolidColorBrush x:Key=""PreviewSkyBorderBrush"" Color=""{StaticResource PreviewSkyBorderColor}""/>
+    <SolidColorBrush x:Key=""PreviewSkyShadowBrush"" Color=""{StaticResource PreviewSkyShadowColor}""/>
 
     <!-- Pure vector border/focus styles (0 DropShadowEffect rasterization for razor-sharp high-DPI) -->
 
@@ -992,6 +1009,9 @@ namespace SnowLyricsApp
 
             if (_chkParticlesModule != null) _chkParticlesModule.IsChecked = cfg.EnableParticles;
             if (_setParticlesModuleExpanded != null) _setParticlesModuleExpanded(cfg.EnableParticles);
+            RadioButton rbPart;
+            if (_particleStyleRadios.TryGetValue(cfg.ParticleStyle ?? "Snow", out rbPart)) rbPart.IsChecked = true;
+            else if (_particleStyleRadios.TryGetValue("Snow", out rbPart)) rbPart.IsChecked = true;
 
             _lastHexOn = cfg.CustomOnColor ?? "";
             _lastHexOnEnd = cfg.CustomOnEndColor ?? "";

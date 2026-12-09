@@ -868,8 +868,9 @@ namespace SnowLyricsApp
         [DataMember] public bool? Enable3dCastShadow = true;
         [DataMember] public string Shadow3dStyle = "Float"; // Off | Float | Extrude | Floor | Mirror | Chroma
         [DataMember] public double Shadow3dDepth = 1.0;
-        [DataMember] public string WallpaperAdaptMode = "Off"; // Off | AutoContrast | FullHarmony
+        [DataMember] public string WallpaperAdaptMode = "Off"; // Off | AutoContrast | FullHarmony | AlbumArt
         [DataMember] public bool AmbientHalo = false;
+        [DataMember] public string ParticleStyle = "Snow"; // Snow | Sunbeam | Firefly | Sakura
         [DataMember] public string ActivePresetName = "";
     }
 
@@ -1265,6 +1266,7 @@ namespace SnowLyricsApp
         [DataMember] public bool AmbientHalo = false;
         [DataMember] public string Shadow3dStyle = "";
         [DataMember] public double? Shadow3dDepth;
+        [DataMember] public string ParticleStyle = "";
     }
 
     public class ThemePalette
@@ -1763,6 +1765,12 @@ namespace SnowLyricsApp
         private bool _backdropHasSample = false;
         private int _backdropSamplingFlag = 0;
         private DateTime _guide3dUntilUtc = DateTime.MinValue;
+        private string _albumOnHex = "";
+        private string _albumEndHex = "";
+        private string _albumGlowHex = "";
+        private string _albumParticleRgb = "";
+        private bool _albumHasColors = false;
+        private string _albumSongId = "";
 
         public string BackdropTone { get { return _backdropTone ?? "dark"; } }
         public double BackdropLuma { get { return _backdropLuma; } }
@@ -1776,6 +1784,8 @@ namespace SnowLyricsApp
                 string mode = _cfg.WallpaperAdaptMode ?? "Off";
                 if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase))
                     return "未开启（手动固定风格）";
+                if (string.Equals(mode, "AlbumArt", StringComparison.OrdinalIgnoreCase))
+                    return _albumHasColors ? "专辑封面流光 · 已提取当前曲目双主色" : "专辑封面流光 · 等待歌曲封面...";
                 if (!_backdropHasSample)
                     return "正在采样歌词下方壁纸区域...";
                 int pct = (int)Math.Round(Math.Max(0.0, Math.Min(1.0, _backdropLuma)) * 100.0);
@@ -2577,6 +2587,18 @@ namespace SnowLyricsApp
                         {
                             if (_overlayForm == null || _overlayForm.IsDisposed || _cfg.Locked) return;
                             Win32Helper.BeginNativeDrag(_overlayForm.Handle);
+                            try
+                            {
+                                var scr = WinForms.Screen.FromHandle(_overlayForm.Handle);
+                                int centerX = scr.WorkingArea.Left + scr.WorkingArea.Width / 2;
+                                int winCenterX = _overlayForm.Left + _overlayForm.Width / 2;
+                                if (Math.Abs(winCenterX - centerX) <= 18)
+                                {
+                                    _overlayForm.Left = centerX - _overlayForm.Width / 2;
+                                    ShowToast("已磁吸至屏幕水平居中");
+                                }
+                            }
+                            catch { }
                             UpdateDpiScale();
                             _cfg.Left = Math.Round(_overlayForm.Left / _dpiScale);
                             _cfg.Top = Math.Round(_overlayForm.Top / _dpiScale);
@@ -2629,12 +2651,32 @@ namespace SnowLyricsApp
                         _settingsWin.SyncFromHost();
                     ShowToast("3D 投影：" + labels[nextIdxS]);
                 }
+                else if (action == "setTilt3d" && !_cfg.Locked)
+                {
+                    double nextTy = msg.ContainsKey("tiltY") ? Convert.ToDouble(msg["tiltY"], CultureInfo.InvariantCulture) : _cfg.TiltY;
+                    double nextTx = msg.ContainsKey("tiltX") ? Convert.ToDouble(msg["tiltX"], CultureInfo.InvariantCulture) : _cfg.TiltX;
+                    bool isFinal = msg.ContainsKey("final") && Convert.ToBoolean(msg["final"]);
+                    _cfg.TiltY = Math.Round(Math.Max(-35.0, Math.Min(35.0, nextTy)), 1);
+                    _cfg.TiltX = Math.Round(Math.Max(-25.0, Math.Min(25.0, nextTx)), 1);
+                    Flash3dAlignGuide();
+                    if (isFinal)
+                    {
+                        ApplyVisualSettings();
+                        SaveConfig();
+                        PushStateToWebSkin(true);
+                        if (_settingsWin != null && _settingsWin.IsVisible)
+                            _settingsWin.SyncFromHost();
+                        ShowToast(string.Format("3D 视角：Y {0:+0;-0;0}° · X {1:+0;-0;0}°", (int)Math.Round(_cfg.TiltY), (int)Math.Round(_cfg.TiltX)));
+                    }
+                }
                 else if (action == "cycleAdapt")
                 {
                     string cur = _cfg.WallpaperAdaptMode ?? "Off";
                     string next = string.Equals(cur, "Off", StringComparison.OrdinalIgnoreCase)
                         ? "AutoContrast"
-                        : (string.Equals(cur, "AutoContrast", StringComparison.OrdinalIgnoreCase) ? "FullHarmony" : "Off");
+                        : (string.Equals(cur, "AutoContrast", StringComparison.OrdinalIgnoreCase)
+                            ? "FullHarmony"
+                            : (string.Equals(cur, "FullHarmony", StringComparison.OrdinalIgnoreCase) ? "AlbumArt" : "Off"));
                     _cfg.WallpaperAdaptMode = next;
                     ApplyVisualSettings();
                     SaveConfig();
@@ -2643,7 +2685,9 @@ namespace SnowLyricsApp
                         TriggerBackdropSampleAsync();
                     if (_settingsWin != null && _settingsWin.IsVisible)
                         _settingsWin.SyncFromHost();
-                    string msgLabel = next == "FullHarmony" ? "壁纸适配：全彩融合" : (next == "AutoContrast" ? "壁纸适配：智能对比" : "壁纸适配：已关闭");
+                    string msgLabel = next == "AlbumArt"
+                        ? "壁纸适配：专辑封面流光"
+                        : (next == "FullHarmony" ? "壁纸适配：全彩融合" : (next == "AutoContrast" ? "壁纸适配：智能对比" : "壁纸适配：已关闭"));
                     ShowToast(msgLabel);
                 }
                 else if (action == "settings") OpenSettingsWindow();
@@ -2756,6 +2800,7 @@ namespace SnowLyricsApp
                     { "textAlign", _cfg.TextAlign ?? "Center" },
                     { "shadowStyle", _cfg.TextShadowStyle ?? "Soft" },
                     { "enableParticles", _cfg.EnableParticles },
+                    { "particleStyle", NormalizeParticleStyle(_cfg.ParticleStyle).ToLowerInvariant() },
                     { "useCustomColors", _cfg.UseCustomColors },
                     { "useGradient", _cfg.UseGradientColor },
                     { "customOn", _cfg.CustomOnColor ?? "#F0F7FF" },
@@ -2778,7 +2823,12 @@ namespace SnowLyricsApp
                     { "enable3dShadow", !string.Equals(_cfg.Shadow3dStyle, "Off", StringComparison.OrdinalIgnoreCase) },
                     { "shadow3dStyle", (_cfg.Shadow3dStyle ?? "Float").ToLowerInvariant() },
                     { "shadow3dDepth", Math.Round(Math.Max(0.2, Math.Min(2.2, _cfg.Shadow3dDepth > 0.05 ? _cfg.Shadow3dDepth : 1.0)), 2) },
-                    { "backdropAdapt", string.Equals(_cfg.WallpaperAdaptMode, "FullHarmony", StringComparison.OrdinalIgnoreCase) ? "harmony" : (string.Equals(_cfg.WallpaperAdaptMode, "AutoContrast", StringComparison.OrdinalIgnoreCase) ? "contrast" : "off") },
+                    { "backdropAdapt", string.Equals(_cfg.WallpaperAdaptMode, "AlbumArt", StringComparison.OrdinalIgnoreCase) ? "album" : (string.Equals(_cfg.WallpaperAdaptMode, "FullHarmony", StringComparison.OrdinalIgnoreCase) ? "harmony" : (string.Equals(_cfg.WallpaperAdaptMode, "AutoContrast", StringComparison.OrdinalIgnoreCase) ? "contrast" : "off")) },
+                    { "albumHasColors", _albumHasColors },
+                    { "albumOn", _albumOnHex ?? "" },
+                    { "albumEnd", _albumEndHex ?? "" },
+                    { "albumGlow", _albumGlowHex ?? "" },
+                    { "albumParticleRgb", _albumParticleRgb ?? "" },
                     { "backdropTone", _backdropTone ?? "dark" },
                     { "backdropLuma", Math.Round(_backdropLuma, 3) },
                     { "backdropRgb", _backdropRgb ?? "64,148,226" },
@@ -2983,7 +3033,8 @@ namespace SnowLyricsApp
                 WallpaperAdaptMode = string.IsNullOrEmpty(c.WallpaperAdaptMode) ? "Off" : c.WallpaperAdaptMode,
                 AmbientHalo = c.AmbientHalo,
                 Shadow3dStyle = NormalizeShadow3dStyle(c.Shadow3dStyle),
-                Shadow3dDepth = Math.Round(Math.Max(0.2, Math.Min(2.2, c.Shadow3dDepth > 0.05 ? c.Shadow3dDepth : 1.0)), 2)
+                Shadow3dDepth = Math.Round(Math.Max(0.2, Math.Min(2.2, c.Shadow3dDepth > 0.05 ? c.Shadow3dDepth : 1.0)), 2),
+                ParticleStyle = NormalizeParticleStyle(c.ParticleStyle)
             };
         }
 
@@ -3600,6 +3651,10 @@ namespace SnowLyricsApp
                 if (p.Shadow3dDepth.HasValue && p.Shadow3dDepth.Value >= 0.15)
                 {
                     _cfg.Shadow3dDepth = Math.Max(0.2, Math.Min(2.2, p.Shadow3dDepth.Value));
+                }
+                if (!string.IsNullOrWhiteSpace(p.ParticleStyle))
+                {
+                    _cfg.ParticleStyle = NormalizeParticleStyle(p.ParticleStyle);
                 }
                 _cfg.ActivePresetName = IOPath.GetFileNameWithoutExtension(filePath) ?? "";
 
@@ -5523,6 +5578,183 @@ namespace SnowLyricsApp
             return await tcs.Task;
         }
 
+        private static async Task<uint> AwaitWinRtWithProgress(Windows.Foundation.IAsyncOperation<uint> op, int timeoutMs = 2000)
+        {
+            if (op == null) return 0;
+            var tcs = new TaskCompletionSource<uint>();
+            op.Completed = (info, status) =>
+            {
+                try
+                {
+                    if (status == Windows.Foundation.AsyncStatus.Completed)
+                        tcs.TrySetResult(info.GetResults());
+                    else
+                        tcs.TrySetResult(0);
+                }
+                catch { tcs.TrySetResult(0); }
+            };
+            var done = await Task.WhenAny(tcs.Task, Task.Delay(timeoutMs));
+            if (done != tcs.Task)
+            {
+                try { op.Cancel(); } catch { }
+                return 0;
+            }
+            return await tcs.Task;
+        }
+
+        private static void RgbToHsv(double r, double g, double b, out double h, out double s, out double v)
+        {
+            r /= 255.0; g /= 255.0; b /= 255.0;
+            double max = Math.Max(r, Math.Max(g, b));
+            double min = Math.Min(r, Math.Min(g, b));
+            double d = max - min;
+            v = max;
+            s = max > 1e-5 ? d / max : 0.0;
+            if (d < 1e-5) { h = 0.0; return; }
+            if (Math.Abs(max - r) < 1e-5) h = 60.0 * (((g - b) / d) % 6.0);
+            else if (Math.Abs(max - g) < 1e-5) h = 60.0 * ((b - r) / d + 2.0);
+            else h = 60.0 * ((r - g) / d + 4.0);
+            if (h < 0) h += 360.0;
+        }
+
+        private static void HsvToRgb(double h, double s, double v, out int r, out int g, out int b)
+        {
+            h = ((h % 360.0) + 360.0) % 360.0;
+            double c = v * s;
+            double x = c * (1.0 - Math.Abs((h / 60.0) % 2.0 - 1.0));
+            double m = v - c;
+            double rr = 0, gg = 0, bb = 0;
+            if (h < 60) { rr = c; gg = x; }
+            else if (h < 120) { rr = x; gg = c; }
+            else if (h < 180) { gg = c; bb = x; }
+            else if (h < 240) { gg = x; bb = c; }
+            else if (h < 300) { rr = x; bb = c; }
+            else { rr = c; bb = x; }
+            r = Math.Max(0, Math.Min(255, (int)Math.Round((rr + m) * 255.0)));
+            g = Math.Max(0, Math.Min(255, (int)Math.Round((gg + m) * 255.0)));
+            b = Math.Max(0, Math.Min(255, (int)Math.Round((bb + m) * 255.0)));
+        }
+
+        private async void ExtractAlbumPaletteAsync(Windows.Storage.Streams.IRandomAccessStreamReference thumbRef, string songId)
+        {
+            if (thumbRef == null || string.IsNullOrEmpty(songId)) return;
+            try
+            {
+                using (var stream = await AwaitWinRt(thumbRef.OpenReadAsync(), 1800))
+                {
+                    if (stream == null || stream.Size == 0 || stream.Size > 4 * 1024 * 1024) return;
+                    uint len = (uint)stream.Size;
+                    byte[] bytes = new byte[len];
+                    using (var reader = new Windows.Storage.Streams.DataReader(stream.GetInputStreamAt(0)))
+                    {
+                        uint loaded = await AwaitWinRtWithProgress(reader.LoadAsync(len), 1800);
+                        if (loaded == 0) return;
+                        if (loaded < len) Array.Resize(ref bytes, (int)loaded);
+                        reader.ReadBytes(bytes);
+                    }
+
+                    Tuple<string, string, string, string> palette = await Task.Run(() =>
+                    {
+                        try
+                        {
+                            using (var ms = new MemoryStream(bytes))
+                            using (var src = System.Drawing.Image.FromStream(ms))
+                            using (var bmp = new Bitmap(24, 24, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                            {
+                                using (var g = Graphics.FromImage(bmp))
+                                {
+                                    g.InterpolationMode = InterpolationMode.Bilinear;
+                                    g.DrawImage(src, 0, 0, 24, 24);
+                                }
+                                double[] wSum = new double[12];
+                                double[] hSin = new double[12];
+                                double[] hCos = new double[12];
+                                double[] sSum = new double[12];
+                                for (int y = 0; y < 24; y++)
+                                {
+                                    for (int x = 0; x < 24; x++)
+                                    {
+                                        var px = bmp.GetPixel(x, y);
+                                        double h, s, v;
+                                        RgbToHsv(px.R, px.G, px.B, out h, out s, out v);
+                                        if (v < 0.22 || s < 0.14) continue;
+                                        int bin = Math.Max(0, Math.Min(11, (int)(h / 30.0)));
+                                        double w = s * v;
+                                        double rad = h * Math.PI / 180.0;
+                                        wSum[bin] += w;
+                                        hSin[bin] += Math.Sin(rad) * w;
+                                        hCos[bin] += Math.Cos(rad) * w;
+                                        sSum[bin] += s * w;
+                                    }
+                                }
+                                int best1 = -1;
+                                for (int i = 0; i < 12; i++)
+                                {
+                                    if (best1 < 0 || wSum[i] > wSum[best1]) best1 = i;
+                                }
+                                if (best1 < 0 || wSum[best1] <= 0.01)
+                                {
+                                    return Tuple.Create("#DDF2FF", "#9AD8FF", "rgba(122, 200, 255, 0.78)", "170, 224, 255");
+                                }
+                                double h1 = Math.Atan2(hSin[best1], hCos[best1]) * 180.0 / Math.PI;
+                                if (h1 < 0) h1 += 360.0;
+                                double s1 = sSum[best1] / wSum[best1];
+
+                                int best2 = -1;
+                                for (int i = 0; i < 12; i++)
+                                {
+                                    if (wSum[i] <= 0.01) continue;
+                                    double hTmp = Math.Atan2(hSin[i], hCos[i]) * 180.0 / Math.PI;
+                                    if (hTmp < 0) hTmp += 360.0;
+                                    double diff = Math.Abs(hTmp - h1);
+                                    if (diff > 180.0) diff = 360.0 - diff;
+                                    if (diff >= 36.0 && (best2 < 0 || wSum[i] > wSum[best2]))
+                                        best2 = i;
+                                }
+                                double h2 = (h1 + 38.0) % 360.0;
+                                double s2 = s1;
+                                if (best2 >= 0)
+                                {
+                                    h2 = Math.Atan2(hSin[best2], hCos[best2]) * 180.0 / Math.PI;
+                                    if (h2 < 0) h2 += 360.0;
+                                    s2 = sSum[best2] / wSum[best2];
+                                }
+
+                                int r1, g1, b1, r2, g2, b2, rg, gg, bg;
+                                HsvToRgb(h1, Math.Max(0.45, Math.Min(0.82, s1)), 0.98, out r1, out g1, out b1);
+                                HsvToRgb(h2, Math.Max(0.45, Math.Min(0.82, s2)), 0.98, out r2, out g2, out b2);
+                                HsvToRgb(h1, Math.Max(0.55, Math.Min(0.90, s1)), 0.95, out rg, out gg, out bg);
+
+                                string onHex = string.Format("#{0:X2}{1:X2}{2:X2}", r1, g1, b1);
+                                string endHex = string.Format("#{0:X2}{1:X2}{2:X2}", r2, g2, b2);
+                                string glowHex = string.Format("rgba({0}, {1}, {2}, 0.78)", rg, gg, bg);
+                                string prgb = string.Format("{0}, {1}, {2}", rg, gg, bg);
+                                return Tuple.Create(onHex, endHex, glowHex, prgb);
+                            }
+                        }
+                        catch { return null; }
+                    });
+
+                    if (palette == null) return;
+                    await Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (!string.Equals(songId, _currentSongId, StringComparison.Ordinal)) return;
+                        _albumOnHex = palette.Item1;
+                        _albumEndHex = palette.Item2;
+                        _albumGlowHex = palette.Item3;
+                        _albumParticleRgb = palette.Item4;
+                        _albumHasColors = true;
+                        _albumSongId = songId;
+                        _webFullSyncNeeded = true;
+                        PushStateToWebSkin(true);
+                        if (_settingsWin != null && _settingsWin.IsVisible)
+                            _settingsWin.SyncFromHost();
+                    }));
+                }
+            }
+            catch { }
+        }
+
         private void OnSmtcMediaPropertiesChanged(GlobalSystemMediaTransportControlsSession sender, MediaPropertiesChangedEventArgs args)
         {
             Dispatcher.BeginInvoke(new Action(async () => await PollSmtcAsync()));
@@ -5727,12 +5959,25 @@ namespace SnowLyricsApp
                         SetSweepProgress(1.0);
                     }
                     SetCurrentText(title, true);
+                    _albumHasColors = false;
+                    _albumSongId = "";
+                    _albumOnHex = "";
+                    _albumEndHex = "";
+                    _albumGlowHex = "";
+                    _albumParticleRgb = "";
+                    if (props.Thumbnail != null)
+                        ExtractAlbumPaletteAsync(props.Thumbnail, songId);
                     PushStateToWebSkin(true);
 
                     StartFetchLyrics(songId, title, artist, false, smtcEnd);
                 }
                 else
                 {
+                    if (!_albumHasColors && _albumSongId != songId && props.Thumbnail != null)
+                    {
+                        _albumSongId = songId;
+                        ExtractAlbumPaletteAsync(props.Thumbnail, songId);
+                    }
                     if (validMediaSessionTimeline)
                     {
                         double localEst = GetPlaybackSeconds();
@@ -6987,6 +7232,7 @@ namespace SnowLyricsApp
                         _cfg.Shadow3dStyle = norm3d;
                         _cfg.Enable3dCastShadow = !string.Equals(norm3d, "Off", StringComparison.OrdinalIgnoreCase);
                         if (_cfg.Shadow3dDepth < 0.15) _cfg.Shadow3dDepth = 1.0;
+                        _cfg.ParticleStyle = NormalizeParticleStyle(_cfg.ParticleStyle);
                     }
                     catch (Exception ex)
                     {
@@ -7013,6 +7259,19 @@ namespace SnowLyricsApp
                 }
             }
             EnsureStarterPresets();
+        }
+
+        private static string NormalizeParticleStyle(string style)
+        {
+            if (string.IsNullOrWhiteSpace(style)) return "Snow";
+            switch (style.Trim().ToLowerInvariant())
+            {
+                case "snow": return "Snow";
+                case "sunbeam": return "Sunbeam";
+                case "firefly": return "Firefly";
+                case "sakura": return "Sakura";
+                default: return "Snow";
+            }
         }
 
         private static string NormalizeShadow3dStyle(string style)
