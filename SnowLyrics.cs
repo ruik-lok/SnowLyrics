@@ -8,6 +8,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Linq;
 using System.Net;
+using System.Net.WebSockets;
 using System.Runtime.InteropServices;
 using System.Runtime.Serialization;
 using System.Runtime.Serialization.Json;
@@ -44,6 +45,375 @@ using UIA = System.Windows.Automation;
 
 namespace SnowLyricsApp
 {
+    internal sealed class FoliaStageSnapshot
+    {
+        public string EventName;
+        public string PlayerState;
+        public double PositionMs;
+        public double DurationMs;
+        public long SampledAtMs;
+        public string Title;
+        public string Artist;
+        public string CoverUrl;
+    }
+
+    internal sealed class FoliaStageClient : IDisposable
+    {
+        private readonly Action<FoliaStageSnapshot> _onSnapshot;
+        private readonly string _connectionFilePath;
+        private CancellationTokenSource _cts;
+        private ClientWebSocket _ws;
+        private readonly object _wsLock = new object();
+        private volatile bool _connected = false;
+        private volatile FoliaStageSnapshot _lastSnap;
+        private volatile string _baseUrl = "";
+        private volatile string _token = "";
+
+        public bool IsConnected { get { return _connected; } }
+        public bool IsPlaying { get { return _lastSnap != null && _lastSnap.PlayerState == "PLAYING"; } }
+        public bool HasActivePlayback
+        {
+            get
+            {
+                var s = _lastSnap;
+                return _connected && s != null
+                    && (s.PlayerState == "PLAYING" || s.PlayerState == "PAUSED")
+                    && !string.IsNullOrEmpty(s.Title);
+            }
+        }
+
+        public FoliaStageClient(Action<FoliaStageSnapshot> onSnapshot)
+        {
+            _onSnapshot = onSnapshot;
+            _connectionFilePath = IOPath.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                "Folia", "stage", "connection.json");
+        }
+
+        public void Start()
+        {
+            if (_cts != null) return;
+            _cts = new CancellationTokenSource();
+            var ct = _cts.Token;
+            Task.Run(() => RunLoopAsync(ct));
+        }
+
+        private bool TryReadConnectionInfo(out string baseUrl, out string token)
+        {
+            baseUrl = "";
+            token = "";
+            try
+            {
+                if (!File.Exists(_connectionFilePath)) return false;
+                string raw = File.ReadAllText(_connectionFilePath, Encoding.UTF8);
+                if (string.IsNullOrWhiteSpace(raw)) return false;
+                var jss = new JavaScriptSerializer();
+                var map = jss.DeserializeObject(raw) as Dictionary<string, object>;
+                if (map == null) return false;
+
+                string tk = map.ContainsKey("token") ? Convert.ToString(map["token"]) : "";
+                if (string.IsNullOrWhiteSpace(tk)) return false;
+
+                string url = map.ContainsKey("baseUrl") ? Convert.ToString(map["baseUrl"]) : "";
+                if (string.IsNullOrWhiteSpace(url) && map.ContainsKey("port") && map["port"] != null)
+                {
+                    int port = Convert.ToInt32(map["port"], CultureInfo.InvariantCulture);
+                    if (port > 0) url = "http://127.0.0.1:" + port;
+                }
+                if (string.IsNullOrWhiteSpace(url)) return false;
+
+                baseUrl = url.TrimEnd('/');
+                token = tk.Trim();
+                return true;
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static string ExtractArtistFromTrack(Dictionary<string, object> cur)
+        {
+            if (cur == null) return "";
+            if (cur.ContainsKey("artist") && cur["artist"] != null)
+            {
+                string a = Convert.ToString(cur["artist"]).Trim();
+                if (!string.IsNullOrEmpty(a)) return a;
+            }
+            if (cur.ContainsKey("artists") && cur["artists"] is object[])
+            {
+                var names = new List<string>();
+                foreach (var item in (object[])cur["artists"])
+                {
+                    if (item == null) continue;
+                    var dict = item as Dictionary<string, object>;
+                    if (dict != null && dict.ContainsKey("name"))
+                    {
+                        string nm = Convert.ToString(dict["name"]).Trim();
+                        if (!string.IsNullOrEmpty(nm)) names.Add(nm);
+                    }
+                    else
+                    {
+                        string s = Convert.ToString(item).Trim();
+                        if (!string.IsNullOrEmpty(s)) names.Add(s);
+                    }
+                }
+                if (names.Count > 0) return string.Join(" / ", names);
+            }
+            return "";
+        }
+
+        private static FoliaStageSnapshot ParseWsMessage(string json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                var jss = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
+                var root = jss.DeserializeObject(json) as Dictionary<string, object>;
+                if (root == null) return null;
+                string ev = root.ContainsKey("event") ? Convert.ToString(root["event"]) : "";
+                if (ev != "STATUS" && ev != "TRACK_CHANGED" && ev != "PLAYBACK_UPDATED") return null;
+
+                var snap = new FoliaStageSnapshot();
+                snap.EventName = ev;
+                snap.PlayerState = root.ContainsKey("playerState") ? Convert.ToString(root["playerState"]) : "IDLE";
+                snap.PositionMs = root.ContainsKey("positionMs") && root["positionMs"] != null
+                    ? Convert.ToDouble(root["positionMs"], CultureInfo.InvariantCulture) : 0.0;
+                snap.DurationMs = root.ContainsKey("durationMs") && root["durationMs"] != null
+                    ? Convert.ToDouble(root["durationMs"], CultureInfo.InvariantCulture) : 0.0;
+                snap.SampledAtMs = root.ContainsKey("sampledAtMs") && root["sampledAtMs"] != null
+                    ? Convert.ToInt64(root["sampledAtMs"], CultureInfo.InvariantCulture) : 0L;
+
+                var cur = root.ContainsKey("current") ? (root["current"] as Dictionary<string, object>) : null;
+                if (cur != null)
+                {
+                    string title = cur.ContainsKey("title") ? Convert.ToString(cur["title"]) : "";
+                    if (string.IsNullOrWhiteSpace(title) && cur.ContainsKey("name"))
+                        title = Convert.ToString(cur["name"]);
+                    snap.Title = (title ?? "").Trim();
+                    snap.Artist = ExtractArtistFromTrack(cur);
+                    snap.CoverUrl = cur.ContainsKey("coverUrl") && cur["coverUrl"] != null
+                        ? Convert.ToString(cur["coverUrl"]).Trim() : "";
+                }
+                return snap;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+
+        private async Task RunLoopAsync(CancellationToken ct)
+        {
+            var buffer = new byte[16384];
+            while (!ct.IsCancellationRequested)
+            {
+                string baseUrl, token;
+                if (!TryReadConnectionInfo(out baseUrl, out token))
+                {
+                    _connected = false;
+                    _baseUrl = "";
+                    _token = "";
+                    _lastSnap = null;
+                    try { await Task.Delay(4000, ct); } catch { break; }
+                    continue;
+                }
+
+                ClientWebSocket ws = null;
+                try
+                {
+                    ws = new ClientWebSocket();
+                    ws.Options.SetRequestHeader("Authorization", "Bearer " + token);
+                    lock (_wsLock) { _ws = ws; }
+
+                    string wsUrl = baseUrl;
+                    if (wsUrl.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        wsUrl = "wss://" + wsUrl.Substring(8);
+                    else if (wsUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+                        wsUrl = "ws://" + wsUrl.Substring(7);
+                    wsUrl += "/stage/player/ws";
+
+                    await ws.ConnectAsync(new Uri(wsUrl), ct);
+                    _baseUrl = baseUrl;
+                    _token = token;
+                    _connected = true;
+
+                    using (var ms = new MemoryStream())
+                    {
+                        while (!ct.IsCancellationRequested && ws.State == WebSocketState.Open)
+                        {
+                            ms.SetLength(0);
+                            WebSocketReceiveResult res;
+                            bool tooBig = false;
+                            do
+                            {
+                                res = await ws.ReceiveAsync(new ArraySegment<byte>(buffer), ct);
+                                if (res.MessageType == WebSocketMessageType.Close) break;
+                                if (ms.Length + res.Count > 512 * 1024)
+                                {
+                                    tooBig = true;
+                                }
+                                else if (res.Count > 0)
+                                {
+                                    ms.Write(buffer, 0, res.Count);
+                                }
+                            } while (!res.EndOfMessage);
+
+                            if (res.MessageType == WebSocketMessageType.Close) break;
+                            if (tooBig || res.MessageType != WebSocketMessageType.Text) continue;
+
+                            string text = Encoding.UTF8.GetString(ms.ToArray());
+                            var parsed = ParseWsMessage(text);
+                            if (parsed != null)
+                            {
+                                // PLAYBACK_UPDATED keeps track metadata from the last STATUS / TRACK_CHANGED
+                                if (string.IsNullOrEmpty(parsed.Title) && _lastSnap != null)
+                                {
+                                    parsed.Title = _lastSnap.Title;
+                                    parsed.Artist = _lastSnap.Artist;
+                                    parsed.CoverUrl = _lastSnap.CoverUrl;
+                                }
+                                _lastSnap = parsed;
+                                if (_onSnapshot != null) _onSnapshot(parsed);
+                            }
+                        }
+                    }
+                }
+                catch
+                {
+                }
+                finally
+                {
+                    _connected = false;
+                    lock (_wsLock)
+                    {
+                        if (ReferenceEquals(_ws, ws)) _ws = null;
+                    }
+                    if (ws != null)
+                    {
+                        try { ws.Dispose(); } catch { }
+                    }
+                }
+
+                try { await Task.Delay(3500, ct); } catch { break; }
+            }
+        }
+
+        public Task<bool> SendControlAsync(string action)
+        {
+            string baseUrl = _baseUrl;
+            string token = _token;
+            if (!_connected || string.IsNullOrEmpty(baseUrl) || string.IsNullOrEmpty(token))
+                return Task.FromResult(false);
+
+            return Task.Run(() =>
+            {
+                try
+                {
+                    var req = (HttpWebRequest)WebRequest.Create(baseUrl + "/stage/player/control");
+                    req.Method = "POST";
+                    req.Timeout = 1200;
+                    req.ReadWriteTimeout = 1200;
+                    req.ContentType = "application/json";
+                    req.Headers["Authorization"] = "Bearer " + token;
+                    var jss = new JavaScriptSerializer();
+                    byte[] body = Encoding.UTF8.GetBytes(jss.Serialize(new Dictionary<string, object>
+                    {
+                        { "action", action }
+                    }));
+                    req.ContentLength = body.Length;
+                    using (var s = req.GetRequestStream())
+                    {
+                        s.Write(body, 0, body.Length);
+                    }
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    {
+                        int code = (int)resp.StatusCode;
+                        return code >= 200 && code < 300;
+                    }
+                }
+                catch
+                {
+                    return false;
+                }
+            });
+        }
+
+        public Task<byte[]> FetchCoverBytesAsync(string coverUrl)
+        {
+            if (string.IsNullOrWhiteSpace(coverUrl)) return Task.FromResult<byte[]>(null);
+            string baseUrl = _baseUrl;
+            string token = _token;
+
+            return Task.Run(() =>
+            {
+                try
+                {
+                    string target = coverUrl.Trim();
+                    bool isLocalStage = false;
+                    if (target.StartsWith("/"))
+                    {
+                        if (string.IsNullOrEmpty(baseUrl)) return (byte[])null;
+                        target = baseUrl + target;
+                        isLocalStage = true;
+                    }
+                    else if (!string.IsNullOrEmpty(baseUrl) && target.StartsWith(baseUrl, StringComparison.OrdinalIgnoreCase))
+                    {
+                        isLocalStage = true;
+                    }
+
+                    var req = (HttpWebRequest)WebRequest.Create(target);
+                    req.Timeout = 2500;
+                    req.ReadWriteTimeout = 2500;
+                    req.UserAgent = "Mozilla/5.0 SnowLyrics";
+                    if (isLocalStage && !string.IsNullOrEmpty(token))
+                        req.Headers["Authorization"] = "Bearer " + token;
+
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var stream = resp.GetResponseStream())
+                    using (var ms = new MemoryStream())
+                    {
+                        if (stream == null) return (byte[])null;
+                        var buf = new byte[16384];
+                        int n;
+                        int total = 0;
+                        while ((n = stream.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            total += n;
+                            if (total > 4 * 1024 * 1024) return (byte[])null;
+                            ms.Write(buf, 0, n);
+                        }
+                        return ms.Length > 0 ? ms.ToArray() : (byte[])null;
+                    }
+                }
+                catch
+                {
+                    return (byte[])null;
+                }
+            });
+        }
+
+        public void Dispose()
+        {
+            if (_cts != null)
+            {
+                try { _cts.Cancel(); } catch { }
+                try { _cts.Dispose(); } catch { }
+                _cts = null;
+            }
+            ClientWebSocket ws;
+            lock (_wsLock)
+            {
+                ws = _ws;
+                _ws = null;
+            }
+            if (ws != null)
+            {
+                try { ws.Dispose(); } catch { }
+            }
+        }
+    }
+
     internal static class Win32Helper
     {
         public const int GWL_STYLE = -16;
@@ -1751,6 +2121,9 @@ namespace SnowLyricsApp
         private HwndSource _hwndSource;
 
         // Playback & Sync state
+        private FoliaStageClient _foliaStage;
+        private DateTime _lastStageEventUtc = DateTime.MinValue;
+        private string _stageCoverSongId = "";
         private GlobalSystemMediaTransportControlsSessionManager _smtcMgr;
         private GlobalSystemMediaTransportControlsSession _hookedSession;
         private bool _isPollingSmtc = false;
@@ -4226,6 +4599,17 @@ namespace SnowLyricsApp
             bool ok = false;
             try
             {
+                if (_foliaStage != null && _foliaStage.IsConnected && _foliaStage.HasActivePlayback
+                    && (DateTime.UtcNow - _lastStageEventUtc).TotalSeconds < 6.0)
+                {
+                    string stageAct = cmd == "prev" ? "prev" : (cmd == "next" ? "next" : (_isPlaying ? "pause" : "resume"));
+                    ok = await _foliaStage.SendControlAsync(stageAct);
+                    if (ok) return;
+                }
+            }
+            catch { }
+            try
+            {
                 var sess = _hookedSession ?? (_smtcMgr != null ? _smtcMgr.GetCurrentSession() : null);
                 if (sess != null)
                 {
@@ -5166,6 +5550,11 @@ namespace SnowLyricsApp
             }
             _renderTimer.Start();
             _smtcTimer.Start();
+            if (_foliaStage == null)
+            {
+                _foliaStage = new FoliaStageClient(OnFoliaStageSnapshot);
+                _foliaStage.Start();
+            }
         }
 
         private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
@@ -5323,6 +5712,11 @@ namespace SnowLyricsApp
             }
             _renderTimer.Stop();
             _smtcTimer.Stop();
+            if (_foliaStage != null)
+            {
+                try { _foliaStage.Dispose(); } catch { }
+                _foliaStage = null;
+            }
             if (_wallpaperTimer != null) _wallpaperTimer.Stop();
             if (_guide3dHideTimer != null) _guide3dHideTimer.Stop();
             if (_skinReloadTimer != null) _skinReloadTimer.Stop();
@@ -5990,6 +6384,121 @@ namespace SnowLyricsApp
             b = Math.Max(0, Math.Min(255, (int)Math.Round((bb + m) * 255.0)));
         }
 
+        private static Tuple<string, string, string, string> ComputeAlbumPaletteFromBytes(byte[] bytes)
+        {
+            if (bytes == null || bytes.Length == 0) return null;
+            try
+            {
+                using (var ms = new MemoryStream(bytes))
+                using (var src = System.Drawing.Image.FromStream(ms))
+                using (var bmp = new Bitmap(24, 24, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                {
+                    using (var g = Graphics.FromImage(bmp))
+                    {
+                        g.InterpolationMode = InterpolationMode.Bilinear;
+                        g.DrawImage(src, 0, 0, 24, 24);
+                    }
+                    double[] wSum = new double[12];
+                    double[] hSin = new double[12];
+                    double[] hCos = new double[12];
+                    double[] sSum = new double[12];
+                    for (int y = 0; y < 24; y++)
+                    {
+                        for (int x = 0; x < 24; x++)
+                        {
+                            var px = bmp.GetPixel(x, y);
+                            double h, s, v;
+                            RgbToHsv(px.R, px.G, px.B, out h, out s, out v);
+                            if (v < 0.22 || s < 0.14) continue;
+                            int bin = Math.Max(0, Math.Min(11, (int)(h / 30.0)));
+                            double w = s * v;
+                            double rad = h * Math.PI / 180.0;
+                            wSum[bin] += w;
+                            hSin[bin] += Math.Sin(rad) * w;
+                            hCos[bin] += Math.Cos(rad) * w;
+                            sSum[bin] += s * w;
+                        }
+                    }
+                    int best1 = -1;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        if (best1 < 0 || wSum[i] > wSum[best1]) best1 = i;
+                    }
+                    if (best1 < 0 || wSum[best1] <= 0.01)
+                    {
+                        return Tuple.Create("#DDF2FF", "#9AD8FF", "rgba(122, 200, 255, 0.78)", "170, 224, 255");
+                    }
+                    double h1 = Math.Atan2(hSin[best1], hCos[best1]) * 180.0 / Math.PI;
+                    if (h1 < 0) h1 += 360.0;
+                    double s1 = sSum[best1] / wSum[best1];
+
+                    int best2 = -1;
+                    for (int i = 0; i < 12; i++)
+                    {
+                        if (wSum[i] <= 0.01) continue;
+                        double hTmp = Math.Atan2(hSin[i], hCos[i]) * 180.0 / Math.PI;
+                        if (hTmp < 0) hTmp += 360.0;
+                        double diff = Math.Abs(hTmp - h1);
+                        if (diff > 180.0) diff = 360.0 - diff;
+                        if (diff >= 36.0 && (best2 < 0 || wSum[i] > wSum[best2]))
+                            best2 = i;
+                    }
+                    double h2 = (h1 + 38.0) % 360.0;
+                    double s2 = s1;
+                    if (best2 >= 0)
+                    {
+                        h2 = Math.Atan2(hSin[best2], hCos[best2]) * 180.0 / Math.PI;
+                        if (h2 < 0) h2 += 360.0;
+                        s2 = sSum[best2] / wSum[best2];
+                    }
+
+                    int r1, g1, b1, r2, g2, b2, rg, gg, bg;
+                    HsvToRgb(h1, Math.Max(0.45, Math.Min(0.82, s1)), 0.98, out r1, out g1, out b1);
+                    HsvToRgb(h2, Math.Max(0.45, Math.Min(0.82, s2)), 0.98, out r2, out g2, out b2);
+                    HsvToRgb(h1, Math.Max(0.55, Math.Min(0.90, s1)), 0.95, out rg, out gg, out bg);
+
+                    string onHex = string.Format("#{0:X2}{1:X2}{2:X2}", r1, g1, b1);
+                    string endHex = string.Format("#{0:X2}{1:X2}{2:X2}", r2, g2, b2);
+                    string glowHex = string.Format("rgba({0}, {1}, {2}, 0.78)", rg, gg, bg);
+                    string prgb = string.Format("{0}, {1}, {2}", rg, gg, bg);
+                    return Tuple.Create(onHex, endHex, glowHex, prgb);
+                }
+            }
+            catch { return null; }
+        }
+
+        private void ApplyAlbumPalette(string songId, Tuple<string, string, string, string> palette)
+        {
+            if (palette == null) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (!string.Equals(songId, _currentSongId, StringComparison.Ordinal)) return;
+                _albumOnHex = palette.Item1;
+                _albumEndHex = palette.Item2;
+                _albumGlowHex = palette.Item3;
+                _albumParticleRgb = palette.Item4;
+                _albumHasColors = true;
+                _albumSongId = songId;
+                _webFullSyncNeeded = true;
+                PushStateToWebSkin(true);
+                if (_settingsWin != null && _settingsWin.IsVisible)
+                    _settingsWin.SyncFromHost();
+            }));
+        }
+
+        private async void ExtractAlbumPaletteFromStageAsync(string coverUrl, string songId)
+        {
+            if (_foliaStage == null || string.IsNullOrWhiteSpace(coverUrl) || string.IsNullOrEmpty(songId)) return;
+            try
+            {
+                byte[] bytes = await _foliaStage.FetchCoverBytesAsync(coverUrl);
+                if (bytes == null || bytes.Length == 0) return;
+                var palette = await Task.Run(() => ComputeAlbumPaletteFromBytes(bytes));
+                ApplyAlbumPalette(songId, palette);
+            }
+            catch { }
+        }
+
         private async void ExtractAlbumPaletteAsync(Windows.Storage.Streams.IRandomAccessStreamReference thumbRef, string songId)
         {
             if (thumbRef == null || string.IsNullOrEmpty(songId)) return;
@@ -6008,103 +6517,8 @@ namespace SnowLyricsApp
                         reader.ReadBytes(bytes);
                     }
 
-                    Tuple<string, string, string, string> palette = await Task.Run(() =>
-                    {
-                        try
-                        {
-                            using (var ms = new MemoryStream(bytes))
-                            using (var src = System.Drawing.Image.FromStream(ms))
-                            using (var bmp = new Bitmap(24, 24, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
-                            {
-                                using (var g = Graphics.FromImage(bmp))
-                                {
-                                    g.InterpolationMode = InterpolationMode.Bilinear;
-                                    g.DrawImage(src, 0, 0, 24, 24);
-                                }
-                                double[] wSum = new double[12];
-                                double[] hSin = new double[12];
-                                double[] hCos = new double[12];
-                                double[] sSum = new double[12];
-                                for (int y = 0; y < 24; y++)
-                                {
-                                    for (int x = 0; x < 24; x++)
-                                    {
-                                        var px = bmp.GetPixel(x, y);
-                                        double h, s, v;
-                                        RgbToHsv(px.R, px.G, px.B, out h, out s, out v);
-                                        if (v < 0.22 || s < 0.14) continue;
-                                        int bin = Math.Max(0, Math.Min(11, (int)(h / 30.0)));
-                                        double w = s * v;
-                                        double rad = h * Math.PI / 180.0;
-                                        wSum[bin] += w;
-                                        hSin[bin] += Math.Sin(rad) * w;
-                                        hCos[bin] += Math.Cos(rad) * w;
-                                        sSum[bin] += s * w;
-                                    }
-                                }
-                                int best1 = -1;
-                                for (int i = 0; i < 12; i++)
-                                {
-                                    if (best1 < 0 || wSum[i] > wSum[best1]) best1 = i;
-                                }
-                                if (best1 < 0 || wSum[best1] <= 0.01)
-                                {
-                                    return Tuple.Create("#DDF2FF", "#9AD8FF", "rgba(122, 200, 255, 0.78)", "170, 224, 255");
-                                }
-                                double h1 = Math.Atan2(hSin[best1], hCos[best1]) * 180.0 / Math.PI;
-                                if (h1 < 0) h1 += 360.0;
-                                double s1 = sSum[best1] / wSum[best1];
-
-                                int best2 = -1;
-                                for (int i = 0; i < 12; i++)
-                                {
-                                    if (wSum[i] <= 0.01) continue;
-                                    double hTmp = Math.Atan2(hSin[i], hCos[i]) * 180.0 / Math.PI;
-                                    if (hTmp < 0) hTmp += 360.0;
-                                    double diff = Math.Abs(hTmp - h1);
-                                    if (diff > 180.0) diff = 360.0 - diff;
-                                    if (diff >= 36.0 && (best2 < 0 || wSum[i] > wSum[best2]))
-                                        best2 = i;
-                                }
-                                double h2 = (h1 + 38.0) % 360.0;
-                                double s2 = s1;
-                                if (best2 >= 0)
-                                {
-                                    h2 = Math.Atan2(hSin[best2], hCos[best2]) * 180.0 / Math.PI;
-                                    if (h2 < 0) h2 += 360.0;
-                                    s2 = sSum[best2] / wSum[best2];
-                                }
-
-                                int r1, g1, b1, r2, g2, b2, rg, gg, bg;
-                                HsvToRgb(h1, Math.Max(0.45, Math.Min(0.82, s1)), 0.98, out r1, out g1, out b1);
-                                HsvToRgb(h2, Math.Max(0.45, Math.Min(0.82, s2)), 0.98, out r2, out g2, out b2);
-                                HsvToRgb(h1, Math.Max(0.55, Math.Min(0.90, s1)), 0.95, out rg, out gg, out bg);
-
-                                string onHex = string.Format("#{0:X2}{1:X2}{2:X2}", r1, g1, b1);
-                                string endHex = string.Format("#{0:X2}{1:X2}{2:X2}", r2, g2, b2);
-                                string glowHex = string.Format("rgba({0}, {1}, {2}, 0.78)", rg, gg, bg);
-                                string prgb = string.Format("{0}, {1}, {2}", rg, gg, bg);
-                                return Tuple.Create(onHex, endHex, glowHex, prgb);
-                            }
-                        }
-                        catch { return null; }
-                    });
-
-                    if (palette == null) return;
-                    await Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        if (!string.Equals(songId, _currentSongId, StringComparison.Ordinal)) return;
-                        _albumOnHex = palette.Item1;
-                        _albumEndHex = palette.Item2;
-                        _albumGlowHex = palette.Item3;
-                        _albumParticleRgb = palette.Item4;
-                        _albumHasColors = true;
-                        _albumSongId = songId;
-                        _webFullSyncNeeded = true;
-                        PushStateToWebSkin(true);
-                        if (_settingsWin != null && _settingsWin.IsVisible)
-                            _settingsWin.SyncFromHost();
-                    }));
+                    Tuple<string, string, string, string> palette = await Task.Run(() => ComputeAlbumPaletteFromBytes(bytes));
+                    ApplyAlbumPalette(songId, palette);
                 }
             }
             catch { }
@@ -6138,6 +6552,138 @@ namespace SnowLyricsApp
             _hookedSession = null;
         }
 
+        private void BeginTrackTransition(string songId, string title, string artist, double basePosSec, bool useAuthoritativeClock, bool isPlaying, double durationSec)
+        {
+            _currentSongId = songId;
+            _currentTitle = title;
+            _currentArtist = artist;
+            _lyrics = new List<LyricLine>();
+            _currentRawLyrics = null;
+            _lyricsVersion++;
+            _currentIndex = -1;
+            _timeOffset = GetRememberedSongOffset(songId, title, artist);
+            _lastUiaRawPos = -1.0;
+            _pendingSeekPos = -1;
+            _useSmtcTime = useAuthoritativeClock;
+            _basePosSec = useAuthoritativeClock ? Math.Max(0.0, basePosSec) : 0.0;
+
+            if (_useSmtcTime)
+            {
+                _waitingForAudioOnset = false;
+                if (isPlaying) _stopwatch.Restart();
+                else _stopwatch.Reset();
+            }
+            else
+            {
+                float peak = AudioPeakHelper.GetMasterPeak();
+                if (peak < 0f || peak > 0.0015f)
+                {
+                    _waitingForAudioOnset = false;
+                    if (isPlaying) _stopwatch.Restart();
+                    else _stopwatch.Reset();
+                }
+                else
+                {
+                    _waitingForAudioOnset = true;
+                    _audioOnsetWaitStart = DateTime.UtcNow;
+                    _stopwatch.Reset();
+                }
+            }
+
+            string meta = string.IsNullOrEmpty(artist) ? title : (title + " - " + artist);
+            _curMetaText = meta;
+            _curPrevText = "";
+            _curTransText = "";
+            _currentRomaji = "";
+            _curNextText = "正在加载歌词...";
+            _menuSong.Text = "正在播放: " + meta;
+            if (!_webReady)
+            {
+                _metaText.Text = _curMetaText;
+                _prevLyric.Text = _curPrevText;
+                _transLyric.Text = _curTransText;
+                UpdateTranslationVisibility();
+                _nextLyric.Text = _curNextText;
+                SetSweepProgress(1.0);
+            }
+            SetCurrentText(title, true);
+            _albumHasColors = false;
+            _albumSongId = "";
+            _stageCoverSongId = "";
+            _albumOnHex = "";
+            _albumEndHex = "";
+            _albumGlowHex = "";
+            _albumParticleRgb = "";
+            PushStateToWebSkin(true);
+
+            StartFetchLyrics(songId, title, artist, false, durationSec);
+        }
+
+        private void OnFoliaStageSnapshot(FoliaStageSnapshot snap)
+        {
+            if (snap == null || _isClosingApp) return;
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                if (_isClosingApp || snap == null) return;
+                if (snap.PlayerState == "IDLE" || string.IsNullOrEmpty(snap.Title)) return;
+
+                _lastStageEventUtc = DateTime.UtcNow;
+                bool isPlaying = snap.PlayerState == "PLAYING";
+                long nowMs = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+                double ageSec = (snap.SampledAtMs > 0 && isPlaying)
+                    ? Math.Max(0.0, Math.Min(3.0, (nowMs - snap.SampledAtMs) / 1000.0))
+                    : 0.0;
+                double exactPos = Math.Max(0.0, snap.PositionMs / 1000.0 + ageSec);
+
+                string title = snap.Title.Trim();
+                string artist = (snap.Artist ?? "").Trim();
+                string songId = title + "|||" + artist;
+
+                bool wasPlaying = _isPlaying;
+                if (isPlaying)
+                {
+                    _isPlaying = true;
+                    _pausedSince = DateTime.MinValue;
+                }
+                else
+                {
+                    if (_isPlaying || _pausedSince == DateTime.MinValue)
+                        _pausedSince = DateTime.UtcNow;
+                    _isPlaying = false;
+                }
+                _playbackRate = 1.0;
+
+                if (songId != _currentSongId)
+                {
+                    _lastSmtcPos = exactPos;
+                    _lastSmtcUpdatedTime = DateTimeOffset.UtcNow;
+                    BeginTrackTransition(songId, title, artist, exactPos, true, isPlaying, snap.DurationMs / 1000.0);
+                    if (!string.IsNullOrEmpty(snap.CoverUrl))
+                    {
+                        _stageCoverSongId = songId;
+                        ExtractAlbumPaletteFromStageAsync(snap.CoverUrl, songId);
+                    }
+                }
+                else
+                {
+                    if (!_albumHasColors && _stageCoverSongId != songId && !string.IsNullOrEmpty(snap.CoverUrl))
+                    {
+                        _stageCoverSongId = songId;
+                        ExtractAlbumPaletteFromStageAsync(snap.CoverUrl, songId);
+                    }
+                    double localEst = GetPlaybackSeconds();
+                    if (Math.Abs(exactPos - localEst) > 0.06 || wasPlaying != isPlaying || !_useSmtcTime)
+                    {
+                        _useSmtcTime = true;
+                        _basePosSec = exactPos;
+                        _lastSmtcPos = exactPos;
+                        if (isPlaying) _stopwatch.Restart();
+                        else _stopwatch.Reset();
+                    }
+                }
+            }));
+        }
+
         private async Task PollSmtcAsync()
         {
             if (_isPollingSmtc) return;
@@ -6148,12 +6694,26 @@ namespace SnowLyricsApp
                     _smtcMgr = await AwaitWinRt(GlobalSystemMediaTransportControlsSessionManager.RequestAsync());
                 if (_smtcMgr == null) return;
 
+                bool stageAuthoritative = _foliaStage != null && _foliaStage.IsConnected && _foliaStage.HasActivePlayback
+                    && (DateTime.UtcNow - _lastStageEventUtc).TotalSeconds < 6.0;
+
                 var session = _smtcMgr.GetCurrentSession();
                 if (session == null)
                 {
+                    if (stageAuthoritative) return;
                     UnhookCurrentSmtcSession();
                     if (_uiaProbe != null) _uiaProbe.PreferredProcName = "";
                     if (_isPlaying) { _isPlaying = false; _pausedSince = DateTime.UtcNow; _stopwatch.Stop(); }
+                    return;
+                }
+
+                string rawAppId = "";
+                try { rawAppId = session.SourceAppUserModelId ?? ""; } catch { }
+                string appId = rawAppId.ToLowerInvariant();
+                var pbPre = session.GetPlaybackInfo();
+                bool isPlayingPre = pbPre != null && pbPre.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
+                if (stageAuthoritative && (appId.Contains("folia") || _foliaStage.IsPlaying || !isPlayingPre))
+                {
                     return;
                 }
 
@@ -6173,14 +6733,12 @@ namespace SnowLyricsApp
 
                 if (_uiaProbe != null)
                 {
-                    string srcAppId = "";
-                    try { srcAppId = session.SourceAppUserModelId ?? ""; } catch { }
-                    if (srcAppId.IndexOf("kugou", StringComparison.OrdinalIgnoreCase) >= 0)
+                    if (rawAppId.IndexOf("kugou", StringComparison.OrdinalIgnoreCase) >= 0)
                         _uiaProbe.PreferredProcName = "KuGou";
-                    else if (srcAppId.IndexOf("cloudmusic", StringComparison.OrdinalIgnoreCase) >= 0
-                          || srcAppId.IndexOf("netease", StringComparison.OrdinalIgnoreCase) >= 0)
+                    else if (rawAppId.IndexOf("cloudmusic", StringComparison.OrdinalIgnoreCase) >= 0
+                          || rawAppId.IndexOf("netease", StringComparison.OrdinalIgnoreCase) >= 0)
                         _uiaProbe.PreferredProcName = "CloudMusic";
-                    else if (srcAppId.IndexOf("qqmusic", StringComparison.OrdinalIgnoreCase) >= 0)
+                    else if (rawAppId.IndexOf("qqmusic", StringComparison.OrdinalIgnoreCase) >= 0)
                         _uiaProbe.PreferredProcName = "QQMusic";
                     else
                         _uiaProbe.PreferredProcName = "";
@@ -6194,7 +6752,7 @@ namespace SnowLyricsApp
                 if (string.IsNullOrEmpty(title)) return;
                 string songId = title + "|||" + artist;
 
-                var pb = session.GetPlaybackInfo();
+                var pb = pbPre ?? session.GetPlaybackInfo();
                 bool isPlaying = pb != null && pb.PlaybackStatus == GlobalSystemMediaTransportControlsSessionPlaybackStatus.Playing;
                 double playbackRate = (pb != null && pb.PlaybackRate.HasValue && pb.PlaybackRate.Value > 0.1 && pb.PlaybackRate.Value <= 4.0)
                     ? pb.PlaybackRate.Value : 1.0;
@@ -6223,7 +6781,6 @@ namespace SnowLyricsApp
                 double smtcPos = tl != null ? tl.Position.TotalSeconds : 0.0;
                 double smtcEnd = tl != null ? tl.EndTime.TotalSeconds : 0.0;
                 DateTimeOffset tlUpdated = tl != null ? tl.LastUpdatedTime : DateTimeOffset.MinValue;
-                string appId = (session.SourceAppUserModelId ?? "").ToLowerInvariant();
                 bool isMediaSessionPlayer = appId.Contains("folia") || appId.Contains("chrome") || appId.Contains("msedge") || appId.Contains("electron") || appId.Contains("spotify");
 
                 // SMTC reports the position captured at tl.LastUpdatedTime.
@@ -6257,74 +6814,12 @@ namespace SnowLyricsApp
 
                 if (songId != _currentSongId)
                 {
-                    _currentSongId = songId;
-                    _currentTitle = title;
-                    _currentArtist = artist;
-                    _lyrics = new List<LyricLine>();
-                    _currentRawLyrics = null;
-                    _lyricsVersion++;
-                    _currentIndex = -1;
-                    _timeOffset = GetRememberedSongOffset(songId, title, artist);
-                    _lastUiaRawPos = -1.0;
-                    _pendingSeekPos = -1;
-                    _useSmtcTime = validMediaSessionTimeline || (smtcEnd > 5 && smtcPos > 0);
+                    bool useClock = validMediaSessionTimeline || (smtcEnd > 5 && smtcPos > 0);
                     _lastSmtcPos = smtcPos;
                     _lastSmtcUpdatedTime = tlUpdated;
-                    // Start cleanly at livePos when SMTC timeline is authoritative; stopwatch runs while lyrics load!
-                    _basePosSec = _useSmtcTime ? livePos : 0.0;
-
-                    if (_useSmtcTime)
-                    {
-                        _waitingForAudioOnset = false;
-                        if (isPlaying) _stopwatch.Restart();
-                        else _stopwatch.Reset();
-                    }
-                    else
-                    {
-                        float peak = AudioPeakHelper.GetMasterPeak();
-                        if (peak < 0f || peak > 0.0015f)
-                        {
-                            _waitingForAudioOnset = false;
-                            if (isPlaying) _stopwatch.Restart();
-                            else _stopwatch.Reset();
-                        }
-                        else
-                        {
-                            // Hold at 0.00s while player buffers online silence; trigger on exact audio onset
-                            _waitingForAudioOnset = true;
-                            _audioOnsetWaitStart = DateTime.UtcNow;
-                            _stopwatch.Reset();
-                        }
-                    }
-
-                    string meta = string.IsNullOrEmpty(artist) ? title : (title + " - " + artist);
-                    _curMetaText = meta;
-                    _curPrevText = "";
-                    _curTransText = "";
-                    _currentRomaji = "";
-                    _curNextText = "正在加载歌词...";
-                    _menuSong.Text = "正在播放: " + meta;
-                    if (!_webReady)
-                    {
-                        _metaText.Text = _curMetaText;
-                        _prevLyric.Text = _curPrevText;
-                        _transLyric.Text = _curTransText;
-                        UpdateTranslationVisibility();
-                        _nextLyric.Text = _curNextText;
-                        SetSweepProgress(1.0);
-                    }
-                    SetCurrentText(title, true);
-                    _albumHasColors = false;
-                    _albumSongId = "";
-                    _albumOnHex = "";
-                    _albumEndHex = "";
-                    _albumGlowHex = "";
-                    _albumParticleRgb = "";
+                    BeginTrackTransition(songId, title, artist, livePos, useClock, isPlaying, smtcEnd);
                     if (props.Thumbnail != null)
                         ExtractAlbumPaletteAsync(props.Thumbnail, songId);
-                    PushStateToWebSkin(true);
-
-                    StartFetchLyrics(songId, title, artist, false, smtcEnd);
                 }
                 else
                 {
@@ -6653,6 +7148,8 @@ namespace SnowLyricsApp
                 var linesArr = (object[])root["lines"];
                 double rawOffset = root.ContainsKey("offset") && root["offset"] != null ? Convert.ToDouble(root["offset"], CultureInfo.InvariantCulture) : 0.0;
                 double offsetSec = Math.Abs(rawOffset) > 15.0 ? (rawOffset / 1000.0) : rawOffset;
+                double clipStartMs = root.ContainsKey("clipStartMs") && root["clipStartMs"] != null ? Convert.ToDouble(root["clipStartMs"], CultureInfo.InvariantCulture) : 0.0;
+                double clipStartSec = clipStartMs > 0.0 ? (clipStartMs / 1000.0) : 0.0;
 
                 // Detect whether Folia timestamps are seconds or milliseconds
                 double maxStart = 0;
@@ -6673,7 +7170,8 @@ namespace SnowLyricsApp
 
                     double startSec = (ld.ContainsKey("startTime") && ld["startTime"] != null ? Convert.ToDouble(ld["startTime"], CultureInfo.InvariantCulture) : 0.0) * timeScale;
                     double endSec = (ld.ContainsKey("endTime") && ld["endTime"] != null ? Convert.ToDouble(ld["endTime"], CultureInfo.InvariantCulture) : 0.0) * timeScale;
-                    double adjStart = Math.Max(0.0, startSec + offsetSec);
+                    if (clipStartSec > 0.5 && endSec > 0.0 && endSec <= clipStartSec) continue;
+                    double adjStart = Math.Max(0.0, startSec + offsetSec - clipStartSec);
                     double durSec = endSec > startSec ? (endSec - startSec) : 0.0;
 
                     string trans = ld.ContainsKey("translation") ? CleanLyricSymbols(Convert.ToString(ld["translation"])) : "";
