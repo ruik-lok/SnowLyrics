@@ -163,6 +163,10 @@ namespace SnowLyricsApp
 
         public static readonly IntPtr HWND_BROADCAST = new IntPtr(0xFFFF);
         public static readonly uint WM_SHOW_SETTINGS = RegisterWindowMessage("SnowLyrics_OpenSettings_v3");
+        public static readonly uint WM_TOGGLE_VISIBLE = RegisterWindowMessage("SnowLyrics_ToggleVisible_v1");
+        public static readonly uint WM_SHOW_LYRICS = RegisterWindowMessage("SnowLyrics_Show_v1");
+        public static readonly uint WM_HIDE_LYRICS = RegisterWindowMessage("SnowLyrics_Hide_v1");
+        public static readonly uint WM_QUIT_APP = RegisterWindowMessage("SnowLyrics_Quit_v1");
 
         [DllImport("user32.dll")]
         public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -5171,6 +5175,26 @@ namespace SnowLyricsApp
                 OpenSettingsWindow();
                 handled = true;
             }
+            else if ((uint)msg == Win32Helper.WM_TOGGLE_VISIBLE)
+            {
+                ToggleVisibility();
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_SHOW_LYRICS)
+            {
+                if (!_lyricsVisible) ToggleVisibility();
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_HIDE_LYRICS)
+            {
+                if (_lyricsVisible) ToggleVisibility();
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_QUIT_APP)
+            {
+                ExitApplication();
+                handled = true;
+            }
             else if (msg == Win32Helper.WM_HOTKEY)
             {
                 int id = wParam.ToInt32();
@@ -7751,6 +7775,22 @@ namespace SnowLyricsApp
         {
             bool openSettings = args != null && args.Any(a => string.Equals(a, "--settings", StringComparison.OrdinalIgnoreCase));
             bool captureSettings = args != null && args.Any(a => string.Equals(a, "--capture-settings", StringComparison.OrdinalIgnoreCase));
+            bool silentStart = args != null && args.Any(a => string.Equals(a, "--silent-start", StringComparison.OrdinalIgnoreCase));
+            bool cmdToggle = args != null && args.Any(a => string.Equals(a, "--toggle", StringComparison.OrdinalIgnoreCase));
+            bool cmdShow = args != null && args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase));
+            bool cmdHide = args != null && args.Any(a => string.Equals(a, "--hide", StringComparison.OrdinalIgnoreCase));
+            bool cmdQuit = args != null && args.Any(a => string.Equals(a, "--quit", StringComparison.OrdinalIgnoreCase));
+
+            if (cmdToggle || cmdShow || cmdHide || cmdQuit)
+            {
+                uint msg = cmdQuit ? Win32Helper.WM_QUIT_APP
+                    : cmdShow ? Win32Helper.WM_SHOW_LYRICS
+                    : cmdHide ? Win32Helper.WM_HIDE_LYRICS
+                    : Win32Helper.WM_TOGGLE_VISIBLE;
+                Win32Helper.PostMessage(Win32Helper.HWND_BROADCAST, msg, IntPtr.Zero, IntPtr.Zero);
+                return;
+            }
+
             using (var mutex = new Mutex(false, "Global\\SnowLyrics_SingleInstance_Mutex"))
             {
                 bool acquired = false;
@@ -7764,6 +7804,10 @@ namespace SnowLyricsApp
                 }
                 if (!acquired)
                 {
+                    if (silentStart)
+                    {
+                        return;
+                    }
                     try
                     {
                         using (var ev = EventWaitHandle.OpenExisting(WakeEventName))
