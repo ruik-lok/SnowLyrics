@@ -395,14 +395,14 @@ body[data-backdrop="light"] .lyric-ghost {
   display: inline-block;
   pointer-events: none;
   text-align: center;
-  transform-origin: center 84%;
+  transform-origin: center 80%;
   font-size: calc(var(--font-size) * var(--line-fit-scale, 1));
   font-weight: var(--font-weight);
   letter-spacing: var(--letter-spacing);
   --reflect-target-opacity: 1;
 }
-body[data-align="left"] .current-reflect { text-align: left; transform-origin: left 84%; }
-body[data-align="right"] .current-reflect { text-align: right; transform-origin: right 84%; }
+body[data-align="left"] .current-reflect { text-align: left; transform-origin: left 80%; }
+body[data-align="right"] .current-reflect { text-align: right; transform-origin: right 80%; }
 @keyframes reflectFadeIn {
   from { opacity: 0; }
   to   { opacity: var(--reflect-target-opacity, 1); }
@@ -963,12 +963,12 @@ body[data-shadow3d="floor"][data-backdrop="light"]:not([data-shadow="none"]):not
     0 0 calc(5px * var(--glow-scale)) rgba(var(--backdrop-rgb, 120, 200, 255), 0.22);
 }
 body[data-shadow3d="floor"] .current-reflect {
-  color: rgba(0, 2, 8, 0.86);
-  text-shadow: 0 0 9px rgba(136, 190, 255, 0.28);
-  filter: blur(var(--floor-blur, 1.8px));
-  transform: translateY(2px) skewX(var(--floor-skew, -24deg)) scaleY(var(--floor-scale-y, -0.72));
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 14%, rgba(0, 0, 0, 0.54) 52%, rgba(0, 0, 0, 0.14) 78%, transparent 95%);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.96) 14%, rgba(0, 0, 0, 0.54) 52%, rgba(0, 0, 0, 0.14) 78%, transparent 95%);
+  color: rgba(2, 6, 16, var(--floor-alpha, 0.68));
+  text-shadow: none;
+  filter: blur(var(--floor-blur, 1.3px));
+  transform: perspective(560px) rotateX(18deg) skewX(var(--floor-skew, 18deg)) scaleY(var(--floor-scale-y, -0.58));
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.86) 8%, rgba(0, 0, 0, 0.44) 46%, rgba(0, 0, 0, 0.10) 76%, transparent 94%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.86) 8%, rgba(0, 0, 0, 0.44) 46%, rgba(0, 0, 0, 0.10) 76%, transparent 94%);
 }
 body[data-shadow3d="floor"][data-backdrop="light"] .current-reflect {
   color: rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), var(--floor-alpha, 0.72));
@@ -991,7 +991,7 @@ body[data-shadow3d="mirror"] .current-reflect {
   --reflect-target-opacity: var(--mirror-opacity, 0.56);
   opacity: var(--mirror-opacity, 0.56);
   filter: blur(var(--mirror-blur, 0.9px));
-  transform: translateY(var(--mirror-gap, 3px)) scaleY(var(--mirror-scale-y, -0.70));
+  transform: translateY(1px) scaleY(var(--mirror-scale-y, -0.70));
   -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.94) 15%, rgba(0, 0, 0, 0.46) 54%, rgba(0, 0, 0, 0.10) 80%, transparent 94%);
   mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.94) 15%, rgba(0, 0, 0, 0.46) 54%, rgba(0, 0, 0, 0.10) 80%, transparent 94%);
 }

@@ -709,10 +709,10 @@
         setRootVar('--ext-dx', (dirX * extScale).toFixed(2) + 'px');
         setRootVar('--ext-dy', (dirY * extScale).toFixed(2) + 'px');
 
-        const floorSkew = Math.abs(ty) < 3 ? -24 : Math.max(-38, Math.min(38, ty * 1.25));
-        const floorScaleY = -0.44 - 0.16 * depth;
-        const floorAlpha = Math.min(0.84, 0.42 + 0.22 * depth);
-        const floorBlur = 1.1 + 0.75 * depth;
+        const floorSkew = Math.abs(ty) < 3 ? 18 : Math.max(-24, Math.min(24, -ty * 0.72));
+        const floorScaleY = -0.46 - 0.14 * depth;
+        const floorAlpha = Math.min(0.76, 0.38 + 0.20 * depth);
+        const floorBlur = 0.8 + 0.55 * depth;
         setRootVar('--floor-skew', floorSkew.toFixed(1) + 'deg');
         setRootVar('--floor-scale-y', floorScaleY.toFixed(3));
         setRootVar('--floor-alpha', floorAlpha.toFixed(2));
