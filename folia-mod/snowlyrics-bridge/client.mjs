@@ -162,6 +162,27 @@ export function activate(folium) {
                     keywords: ['snowlyrics', '雪夜', '退出', 'quit'],
                     run: () => runBridgeAction(folium, 'quit', { notifySuccess: true, successText: '已发送退出指令至雪夜桌面歌词' }),
                 },
+                {
+                    id: 'preset-aurora',
+                    label: t('雪夜歌词：切换莫奈极光无框', 'SnowLyrics Preset: Aurora Monet'),
+                    description: t('一键切换至经典的青紫极光无底框预设', 'Switch SnowLyrics to Aurora Monet preset'),
+                    keywords: ['snowlyrics', 'preset', '预设', '极光', '莫奈'],
+                    run: () => folium.rpc.call('preset', '莫奈极光无框').then(() => folium.ui?.toast?.('已切换预设：莫奈极光无框')).catch(() => {}),
+                },
+                {
+                    id: 'preset-vertical',
+                    label: t('雪夜歌词：切换青绿竖排诗词', 'SnowLyrics Preset: Vertical Poetry'),
+                    description: t('切换至古风竖排诗词卷轴与樱花粒子预设', 'Switch SnowLyrics to Vertical Poetry preset'),
+                    keywords: ['snowlyrics', 'preset', '预设', '竖排', '诗词'],
+                    run: () => folium.rpc.call('preset', '青绿竖排诗词').then(() => folium.ui?.toast?.('已切换预设：青绿竖排诗词')).catch(() => {}),
+                },
+                {
+                    id: 'preset-vinyl',
+                    label: t('雪夜歌词：切换黑胶频谱流光', 'SnowLyrics Preset: Vinyl Spectrum'),
+                    description: t('切换至旋转黑胶唱片封面与 24 柱流光频谱条预设', 'Switch SnowLyrics to Vinyl Spectrum preset'),
+                    keywords: ['snowlyrics', 'preset', '预设', '黑胶', '频谱'],
+                    run: () => folium.rpc.call('preset', '黑胶频谱流光').then(() => folium.ui?.toast?.('已切换预设：黑胶频谱流光')).catch(() => {}),
+                },
             ];
             for (const cmd of cmds) {
                 disposers.push(folium.registries.commands.register(cmd));

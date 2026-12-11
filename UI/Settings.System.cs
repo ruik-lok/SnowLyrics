@@ -42,7 +42,9 @@ namespace SnowLyricsApp
             card1Body.Children.Add(_chkFullscreenYield);
             card1Body.Children.Add(MakeRowDivider());
             card1Body.Children.Add(_chkStartup);
-            panel.Children.Add(MakeSectionCard("窗口交互与避让", "点击穿透、窗口置顶、全屏自动避让与开机自启", card1Body, null, true, true, "shield"));
+            var btnCenterCur = new Button { Content = "当前屏居中", Style = (Style)FindResource("SubtleGhostButtonStyle") };
+            btnCenterCur.Click += (s, e) => _host.CenterOnCurrentMonitor();
+            panel.Children.Add(MakeSectionCard("窗口交互与避让", "点击穿透、窗口置顶、全屏自动避让与开机自启", card1Body, btnCenterCur, true, true, "shield"));
 
             // ==================== Card 1.5: Folia Player Integration ====================
             var foliaBody = new StackPanel();
@@ -159,40 +161,8 @@ namespace SnowLyricsApp
                 _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
 
                 var res = await _host.CheckForUpdateAsync();
-                _latestUpdateInfo = res;
                 _btnCheckUpdate.IsEnabled = true;
-
-                if (res == null || !res.Success)
-                {
-                    _lblUpdateState.Text = "检查失败";
-                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "DangerHoverBgBrush");
-                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
-                    _lblUpdateLog.Text = (res != null && !string.IsNullOrEmpty(res.Error)) ? res.Error : "无法获取版本信息";
-                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
-                }
-                else if (res.HasUpdate)
-                {
-                    _lblUpdateState.Text = "发现 v" + res.LatestVersion;
-                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
-                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                    string meta = "最新版本 v" + res.LatestVersion;
-                    if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += " · " + res.ReleaseDate;
-                    if (!string.IsNullOrEmpty(res.SizeText)) meta += " · " + res.SizeText;
-                    _lblUpdateLog.Text = string.IsNullOrEmpty(res.Changelog) ? meta : (meta + "\n" + res.Changelog);
-                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
-                    _btnApplyUpdate.IsEnabled = !string.IsNullOrEmpty(res.DownloadUrl);
-                }
-                else
-                {
-                    _lblUpdateState.Text = "已是最新";
-                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "SuccessSoftBrush");
-                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
-                    string meta = "当前 v" + SnowLyricsWindow.AppVersion + " 已是线上最新版本";
-                    if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += "（发布于 " + res.ReleaseDate + "）";
-                    _lblUpdateLog.Text = meta;
-                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
-                    _btnApplyUpdate.IsEnabled = false;
-                }
+                ApplyUpdateInfoToUi(res);
             };
             Grid.SetColumn(_btnCheckUpdate, 0);
             updateBtns.Children.Add(_btnCheckUpdate);
@@ -256,6 +226,9 @@ namespace SnowLyricsApp
             updateBtns.Children.Add(btnOpenSite);
             updateBody.Children.Add(updateBtns);
 
+            if (_host != null && _host.CachedUpdateInfo != null && _host.CachedUpdateInfo.Success)
+                ApplyUpdateInfoToUi(_host.CachedUpdateInfo);
+
             panel.Children.Add(MakeSectionCard("软件版本与在线更新", "自动比对线上版本、校验 SHA256 并无缝热替换升级", updateBody, null, true, true, "sun"));
 
             // ==================== Card 2: Global Shortcuts ====================
@@ -281,6 +254,8 @@ namespace SnowLyricsApp
             card2Body.Children.Add(MakeShortcutRow("鼠标滚轮", "悬停歌词上滚动直接缩放字号", "解锁态"));
             card2Body.Children.Add(MakeRowDivider());
             card2Body.Children.Add(MakeShortcutRow("Alt + 左键拖动", "在桌面上直接 3D 旋转歌词平面", "解锁态"));
+            card2Body.Children.Add(MakeRowDivider());
+            card2Body.Children.Add(MakeShortcutRow("Alt + 左键拖动", "锁定状态下按住 Alt 临时拖拽或缩放歌词", "锁定态"));
             panel.Children.Add(MakeSectionCard("全局快捷键", "点击组合键按钮即可录制新快捷键，实时检测占用状态", card2Body, btnResetHotkeys, true, true, "keyboard"));
 
             // ==================== Card 3: Cache & Storage ====================
@@ -359,6 +334,50 @@ namespace SnowLyricsApp
             panel.Children.Add(MakeSectionCard("缓存与维护", "本地歌词缓存与 E 盘目录管理", card3Body, null, true, false, "database"));
 
             return panel;
+        }
+
+        public void RefreshSilentUpdateStatus()
+        {
+            if (_host != null && _host.CachedUpdateInfo != null && _host.CachedUpdateInfo.Success && !_isUpdatingApp)
+                ApplyUpdateInfoToUi(_host.CachedUpdateInfo);
+        }
+
+        private void ApplyUpdateInfoToUi(AppUpdateInfo res)
+        {
+            if (_lblUpdateState == null || _pillUpdateState == null || _lblUpdateLog == null || _btnApplyUpdate == null) return;
+            _latestUpdateInfo = res;
+            if (res == null || !res.Success)
+            {
+                _lblUpdateState.Text = "检查失败";
+                _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "DangerHoverBgBrush");
+                _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                _lblUpdateLog.Text = (res != null && !string.IsNullOrEmpty(res.Error)) ? res.Error : "无法获取版本信息";
+                _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                _btnApplyUpdate.IsEnabled = false;
+            }
+            else if (res.HasUpdate)
+            {
+                _lblUpdateState.Text = "发现 v" + res.LatestVersion;
+                _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                string meta = "最新版本 v" + res.LatestVersion;
+                if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += " · " + res.ReleaseDate;
+                if (!string.IsNullOrEmpty(res.SizeText)) meta += " · " + res.SizeText;
+                _lblUpdateLog.Text = string.IsNullOrEmpty(res.Changelog) ? meta : (meta + "\n" + res.Changelog);
+                _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+                _btnApplyUpdate.IsEnabled = !string.IsNullOrEmpty(res.DownloadUrl);
+            }
+            else
+            {
+                _lblUpdateState.Text = "已是最新";
+                _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "SuccessSoftBrush");
+                _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+                string meta = "当前 v" + SnowLyricsWindow.AppVersion + " 已是线上最新版本";
+                if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += "（发布于 " + res.ReleaseDate + "）";
+                _lblUpdateLog.Text = meta;
+                _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+                _btnApplyUpdate.IsEnabled = false;
+            }
         }
 
         private void RefreshCacheInfo()

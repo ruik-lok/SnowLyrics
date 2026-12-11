@@ -114,12 +114,18 @@ namespace SnowLyricsApp
                 _host.ApplyAndSaveFromSettings(null);
                 UpdateSummaryAside();
             });
+            _chkDuetLayout = MakeSwitchRow("双人合唱左右分轨", v =>
+            {
+                _host.Config.EnableDuetLayout = v;
+                _host.ApplyAndSaveFromSettings(null);
+            });
             leftCol.Children.Add(_chkSweep);
             leftCol.Children.Add(_chkWordLift);
             leftCol.Children.Add(_chkAudioReactive);
             leftCol.Children.Add(_chkNext);
             leftCol.Children.Add(_chkMeta);
             leftCol.Children.Add(_chkShowCoverArt);
+            leftCol.Children.Add(_chkDuetLayout);
             Grid.SetColumn(leftCol, 0);
             toggleGrid.Children.Add(leftCol);
 

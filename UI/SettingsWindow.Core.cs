@@ -198,6 +198,7 @@ namespace SnowLyricsApp
         private CheckBox _chkShowCoverArt;
         private CheckBox _chkCoverVinyl;
         private CheckBox _chkSpectrumBar;
+        private CheckBox _chkDuetLayout;
 
         private Slider _sldFontSize;
         private Slider _sldSubFontScale;
@@ -1095,6 +1096,7 @@ namespace SnowLyricsApp
             if (_chkShowCoverArt != null) _chkShowCoverArt.IsChecked = cfg.ShowCoverArt;
             if (_chkCoverVinyl != null) _chkCoverVinyl.IsChecked = !string.Equals(cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase);
             if (_chkSpectrumBar != null) _chkSpectrumBar.IsChecked = cfg.EnableSpectrumBar;
+            if (_chkDuetLayout != null) _chkDuetLayout.IsChecked = cfg.EnableDuetLayout;
             if (_chkPlayerUiSync != null) _chkPlayerUiSync.IsChecked = cfg.EnablePlayerUiSync;
 
             UpdateSceneVisuals();
@@ -1744,6 +1746,7 @@ namespace SnowLyricsApp
             {
                 RefreshCacheInfo();
                 RefreshFoliaCard();
+                RefreshSilentUpdateStatus();
             }
             if (key == "Lyrics") UpdateLyricSyncPicker();
         }

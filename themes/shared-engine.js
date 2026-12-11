@@ -126,6 +126,7 @@
   let lastReflectKey = "";
   let lastCastKey = "";
   let lastBackdropKey = "off";
+  let tempAltDragState = false;
 
   window.send = function (action, value) {
     if (window.chrome && window.chrome.webview) {
@@ -147,7 +148,7 @@
   if (stage) {
     stage.addEventListener('mousedown', e => {
       if (e.button === 0 && !e.target.closest('.toolbar')) {
-        if (e.altKey && !lockedState) {
+        if (e.altKey && !lockedState && !tempAltDragState) {
           e.preventDefault();
           tiltDrag = {
             startX: e.clientX,
@@ -353,6 +354,17 @@
     const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
     if (settingsBtn) toolbarInit.insertBefore(btnShadowCycle, settingsBtn);
     else toolbarInit.appendChild(btnShadowCycle);
+  }
+  let btnSearchLyrics = $('btnSearchLyrics');
+  if (!btnSearchLyrics && toolbarInit) {
+    btnSearchLyrics = document.createElement('button');
+    btnSearchLyrics.id = 'btnSearchLyrics';
+    btnSearchLyrics.textContent = '换词';
+    btnSearchLyrics.title = '打开四源搜词与候选歌词预览';
+    btnSearchLyrics.addEventListener('click', () => window.send('searchLyrics'));
+    const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
+    if (settingsBtn) toolbarInit.insertBefore(btnSearchLyrics, settingsBtn);
+    else toolbarInit.appendChild(btnSearchLyrics);
   }
 
   function rebuildWordDom(curText, cur) {
@@ -724,6 +736,17 @@
     if (nextLocked !== lockedState) {
       lockedState = nextLocked;
       document.body.classList.toggle('locked', lockedState);
+    }
+    const nextTempAlt = !!s.tempAltDrag;
+    if (nextTempAlt !== tempAltDragState) {
+      tempAltDragState = nextTempAlt;
+      document.body.classList.toggle('temp-alt-drag', tempAltDragState);
+    }
+    if (s.duetActive) {
+      setBodyData('voice', String(s.voicePart || 0));
+    } else if ('voice' in bodyDataCache) {
+      delete bodyDataCache.voice;
+      delete document.body.dataset.voice;
     }
     const nextAutoFaded = !!s.autoFaded;
     if (nextAutoFaded !== autoFadedState) {

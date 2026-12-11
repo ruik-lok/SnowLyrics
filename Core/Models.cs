@@ -89,6 +89,7 @@ namespace SnowLyricsApp
         [DataMember] public bool KaraokeSweep = true;
         [DataMember] public bool EnableWordLift = false;
         [DataMember] public bool ShowRomaji = true;
+        [DataMember] public bool EnableDuetLayout = true;
         [DataMember] public bool AutoHideOnPause = true;
         [DataMember] public bool AutoHideFullscreen = true;
         [DataMember] public bool EnableAudioReactive = false;
@@ -208,6 +209,7 @@ namespace SnowLyricsApp
         public string Romaji;
         public List<LyricWord> Words;
         public double TotalWeight;
+        public int VoicePart = 0; // 0=默认/合唱, 1=声部1/左, 2=声部2/右, 3=和声
     }
 
     public class LyricCandidateInfo

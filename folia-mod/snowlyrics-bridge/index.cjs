@@ -84,6 +84,14 @@ async function activate(api) {
         return spawnSnowLyrics(cfg.exePath, args);
     });
 
+    api.rpc.handle('preset', async (name) => {
+        const clean = typeof name === 'string' ? name.trim() : '';
+        if (!clean) {
+            return { ok: false, error: 'empty-preset' };
+        }
+        return spawnSnowLyrics(cfg.exePath, [`--preset=${clean}`]);
+    });
+
     api.onDispose(() => {
         if (cfg.autoQuitOnExit) {
             try {

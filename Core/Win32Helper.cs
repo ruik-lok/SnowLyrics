@@ -168,6 +168,7 @@ namespace SnowLyricsApp
         public static readonly uint WM_SHOW_LYRICS = RegisterWindowMessage("SnowLyrics_Show_v1");
         public static readonly uint WM_HIDE_LYRICS = RegisterWindowMessage("SnowLyrics_Hide_v1");
         public static readonly uint WM_QUIT_APP = RegisterWindowMessage("SnowLyrics_Quit_v1");
+        public static readonly uint WM_APPLY_PRESET = RegisterWindowMessage("SnowLyrics_ApplyPreset_Msg");
 
         [DllImport("user32.dll")]
         public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);

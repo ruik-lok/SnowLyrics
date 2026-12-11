@@ -78,9 +78,9 @@ $manifestObj = [ordered]@{
     downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
     releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
     changelog   = @(
-        '重构拆分核心代码至 Core/*.cs（FoliaStageClient/Win32Helper/BackdropSampler/KugouUiaProbe/Models）与动态编译清单',
-        '新增多显示器拓扑位置自动记忆（插拔外接屏/切分辨率自动恢复对应桌面坐标与安全区回拉）',
-        '保留全部 v8.2 竖排诗词、动态旋转黑胶封面、24 柱流光频谱条与四源并行搜词预览体验'
+        '拆分 Core\LyricEngine.cs 独立歌词引擎模块，进一步精简主窗口架构',
+        '解锁态悬浮工具栏新增「换词」直达按钮，系统页新增「当前屏居中」按钮与启动后静默检查更新轻提示',
+        '完整集成双人合唱左右分轨、锁定态 Alt 临时拖拽与 Folia 命令面板切预设'
     )
 }
 $manifestJson = $manifestObj | ConvertTo-Json -Depth 4

@@ -2,7 +2,7 @@
   "folium": 2,
   "id": "snowlyrics-bridge",
   "name": "SnowLyrics 雪夜桌面歌词",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "author": "ruik-lok",
   "description": "将 SnowLyrics 3D 桌面悬浮歌词整合进 Folia：打开 Folia 自动启动、关闭或停用模组时同步退出，并在播放进度条旁与命令面板提供显隐与设置入口。",
   "main": "index.cjs",
