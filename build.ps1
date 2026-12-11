@@ -28,6 +28,7 @@ Write-Host "正在编译 SnowLyrics.exe ..."
 & $csc /nologo /target:winexe /out:"$dir\SnowLyrics.exe" /win32icon:"$icon" /utf8output `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
     /r:System.Runtime.Serialization.dll /r:System.Web.Extensions.dll /r:System.Net.Http.dll `
+    /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll `
     /r:System.Xml.dll /r:System.Xaml.dll `
     /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.dll `
     /r:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\System.Runtime.InteropServices.WindowsRuntime.dll `

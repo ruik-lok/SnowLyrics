@@ -1735,6 +1735,32 @@ namespace SnowLyricsApp
         public string KugouAccessKey = "";
         public string NetEaseSongId = "";
         public string QqSongMid = "";
+        public string LrcLibSynced = "";
+        public string LrcLibPlain = "";
+        public CachedLyrics Prefetched = null;
+    }
+
+    public class LyricCandidatePreview
+    {
+        public bool Ok = false;
+        public string SummaryBadge = "";
+        public List<string> SampleLines = new List<string>();
+        public string ErrorMessage = "";
+    }
+
+    public class AppUpdateInfo
+    {
+        public bool Success = false;
+        public string Error = "";
+        public string CurrentVersion = SnowLyricsWindow.AppVersion;
+        public string LatestVersion = "";
+        public bool HasUpdate = false;
+        public string ReleaseDate = "";
+        public string SizeText = "";
+        public string Sha256 = "";
+        public string DownloadUrl = "";
+        public string ReleaseUrl = "";
+        public string Changelog = "";
     }
 
     internal static class DCompInterop
@@ -1964,6 +1990,10 @@ namespace SnowLyricsApp
 
     public class SnowLyricsWindow : Window
     {
+        public const string AppVersion = "8.1";
+        public const string UpdateManifestUrl = "https://xz.saisqi.xyz/version.json";
+        public const string DownloadSiteUrl = "https://xz.saisqi.xyz/";
+
         private readonly string _baseDir;
         private readonly string _configPath;
         private readonly string _cacheDir;
@@ -4253,6 +4283,7 @@ namespace SnowLyricsApp
             _menuSong = new WinForms.ToolStripMenuItem("等待播放音乐...") { Enabled = false };
             menu.Items.Add(_menuSong);
             menu.Items.Add("⚙ 打开设置中心", null, (s, e) => OpenSettingsWindow());
+            menu.Items.Add("🔍 搜词 / 换源...", null, (s, e) => OpenSettingsToLyricsSearch());
             menu.Items.Add("👁 显示 / 隐藏桌面歌词 (Ctrl+Alt+L)", null, (s, e) => ToggleVisibility());
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
@@ -4442,6 +4473,20 @@ namespace SnowLyricsApp
                 if (_settingsWin.WindowState == WindowState.Minimized)
                     _settingsWin.WindowState = WindowState.Normal;
                 _settingsWin.Activate();
+            });
+        }
+
+        public void OpenSettingsToLyricsSearch()
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (_settingsWin == null) _settingsWin = new SettingsWindow(this);
+                _settingsWin.SyncFromHost();
+                _settingsWin.Show();
+                if (_settingsWin.WindowState == WindowState.Minimized)
+                    _settingsWin.WindowState = WindowState.Normal;
+                _settingsWin.Activate();
+                _settingsWin.OpenLyricsSearch();
             });
         }
 
@@ -4954,154 +4999,354 @@ namespace SnowLyricsApp
             return Task.Run(() =>
             {
                 ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-                var kgList = new List<LyricCandidateInfo>();
-                var neList = new List<LyricCandidateInfo>();
-                if (string.IsNullOrEmpty(kw)) return kgList;
+                if (string.IsNullOrEmpty(kw)) return new List<LyricCandidateInfo>();
 
-                // 1. KuGou KRC candidates (up to 4)
-                try
+                var tKg = Task.Run(() =>
                 {
-                    string enc = Uri.EscapeDataString(kw);
-                    string sJson = HttpGet("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=" + enc + "&page=1&pagesize=5");
-                    var root = jss.DeserializeObject(sJson) as Dictionary<string, object>;
-                    var data = (root != null && root.ContainsKey("data")) ? root["data"] as Dictionary<string, object> : null;
-                    var infoArr = (data != null && data.ContainsKey("info")) ? data["info"] as object[] : null;
-                    if (infoArr != null)
+                    var list = new List<LyricCandidateInfo>();
+                    try
                     {
-                        foreach (var obj in infoArr)
+                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                        string enc = Uri.EscapeDataString(kw);
+                        string sJson = HttpGet("http://mobilecdn.kugou.com/api/v3/search/song?format=json&keyword=" + enc + "&page=1&pagesize=5");
+                        var root = jss.DeserializeObject(sJson) as Dictionary<string, object>;
+                        var data = (root != null && root.ContainsKey("data")) ? root["data"] as Dictionary<string, object> : null;
+                        var infoArr = (data != null && data.ContainsKey("info")) ? data["info"] as object[] : null;
+                        if (infoArr != null)
                         {
-                            if (kgList.Count >= 4) break;
-                            var item = obj as Dictionary<string, object>;
-                            if (item == null) continue;
-                            string sn = item.ContainsKey("songname") ? Convert.ToString(item["songname"]) : "";
-                            string singer = item.ContainsKey("singername") ? Convert.ToString(item["singername"]) : "";
-                            string hash = item.ContainsKey("hash") ? Convert.ToString(item["hash"]) : "";
-                            int dur = item.ContainsKey("duration") ? Convert.ToInt32(item["duration"]) : 0;
-                            if (string.IsNullOrEmpty(sn) || string.IsNullOrEmpty(hash)) continue;
-
-                            try
+                            foreach (var obj in infoArr)
                             {
-                                string lrcKw = string.IsNullOrWhiteSpace(singer) ? sn : (singer + " - " + sn);
-                                string lrcSearch = HttpGet(string.Format("http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword={0}&duration={1}&hash={2}", Uri.EscapeDataString(lrcKw), dur * 1000, hash));
-                                var lrcRoot = jss.DeserializeObject(lrcSearch) as Dictionary<string, object>;
-                                var cands = (lrcRoot != null && lrcRoot.ContainsKey("candidates")) ? lrcRoot["candidates"] as object[] : null;
-                                if (cands == null || cands.Length == 0) continue;
-                                var c0 = cands[0] as Dictionary<string, object>;
-                                if (c0 == null) continue;
-                                string cid = c0.ContainsKey("id") ? Convert.ToString(c0["id"]) : "";
-                                string ckey = c0.ContainsKey("accesskey") ? Convert.ToString(c0["accesskey"]) : "";
-                                if (string.IsNullOrEmpty(cid) || string.IsNullOrEmpty(ckey)) continue;
+                                if (list.Count >= 4) break;
+                                var item = obj as Dictionary<string, object>;
+                                if (item == null) continue;
+                                string sn = item.ContainsKey("songname") ? Convert.ToString(item["songname"]) : "";
+                                string singer = item.ContainsKey("singername") ? Convert.ToString(item["singername"]) : "";
+                                string hash = item.ContainsKey("hash") ? Convert.ToString(item["hash"]) : "";
+                                int dur = item.ContainsKey("duration") ? Convert.ToInt32(item["duration"]) : 0;
+                                if (string.IsNullOrEmpty(sn) || string.IsNullOrEmpty(hash)) continue;
 
-                                kgList.Add(new LyricCandidateInfo
+                                try
                                 {
-                                    Source = "酷狗",
-                                    Badge = "逐字 KRC",
-                                    Title = sn,
-                                    Artist = singer,
+                                    string lrcKw = string.IsNullOrWhiteSpace(singer) ? sn : (singer + " - " + sn);
+                                    string lrcSearch = HttpGet(string.Format("http://lyrics.kugou.com/search?ver=1&man=yes&client=pc&keyword={0}&duration={1}&hash={2}", Uri.EscapeDataString(lrcKw), dur * 1000, hash));
+                                    var lrcRoot = jss.DeserializeObject(lrcSearch) as Dictionary<string, object>;
+                                    var cands = (lrcRoot != null && lrcRoot.ContainsKey("candidates")) ? lrcRoot["candidates"] as object[] : null;
+                                    if (cands == null || cands.Length == 0) continue;
+                                    var c0 = cands[0] as Dictionary<string, object>;
+                                    if (c0 == null) continue;
+                                    string cid = c0.ContainsKey("id") ? Convert.ToString(c0["id"]) : "";
+                                    string ckey = c0.ContainsKey("accesskey") ? Convert.ToString(c0["accesskey"]) : "";
+                                    if (string.IsNullOrEmpty(cid) || string.IsNullOrEmpty(ckey)) continue;
+
+                                    list.Add(new LyricCandidateInfo
+                                    {
+                                        Source = "酷狗",
+                                        Badge = "逐字 KRC",
+                                        Title = sn,
+                                        Artist = singer,
+                                        DurationSec = dur,
+                                        KugouId = cid,
+                                        KugouAccessKey = ckey
+                                    });
+                                }
+                                catch { }
+                            }
+                        }
+                    }
+                    catch { }
+                    return list;
+                });
+
+                var tNe = Task.Run(() =>
+                {
+                    var list = new List<LyricCandidateInfo>();
+                    try
+                    {
+                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                        string enc = Uri.EscapeDataString(kw);
+                        string neSearch = HttpRequest("POST", "https://music.163.com/api/cloudsearch/pc?s=" + enc + "&type=1&limit=4", "https://music.163.com/");
+                        var root = jss.DeserializeObject(neSearch) as Dictionary<string, object>;
+                        var result = (root != null && root.ContainsKey("result")) ? root["result"] as Dictionary<string, object> : null;
+                        var songs = (result != null && result.ContainsKey("songs")) ? result["songs"] as object[] : null;
+                        if (songs != null)
+                        {
+                            foreach (var obj in songs)
+                            {
+                                if (list.Count >= 3) break;
+                                var s = obj as Dictionary<string, object>;
+                                if (s == null || !s.ContainsKey("id")) continue;
+                                string sid = Convert.ToString(s["id"]);
+                                string sname = s.ContainsKey("name") ? Convert.ToString(s["name"]) : "";
+                                int dur = s.ContainsKey("dt") ? (int)(Convert.ToDouble(s["dt"]) / 1000.0) : 0;
+                                string artist = "";
+                                if (s.ContainsKey("ar") && s["ar"] is object[])
+                                {
+                                    var ars = (object[])s["ar"];
+                                    if (ars.Length > 0 && ars[0] is Dictionary<string, object>)
+                                    {
+                                        var a0 = (Dictionary<string, object>)ars[0];
+                                        if (a0.ContainsKey("name")) artist = Convert.ToString(a0["name"]);
+                                    }
+                                }
+                                list.Add(new LyricCandidateInfo
+                                {
+                                    Source = "网易云",
+                                    Badge = "双语 LRC",
+                                    Title = sname,
+                                    Artist = artist,
                                     DurationSec = dur,
-                                    KugouId = cid,
-                                    KugouAccessKey = ckey
+                                    NetEaseSongId = sid
                                 });
                             }
-                            catch { }
                         }
                     }
-                }
-                catch { }
+                    catch { }
+                    return list;
+                });
 
-                // 2. NetEase candidates (up to 3)
-                try
+                var tQq = Task.Run(() =>
                 {
-                    string enc = Uri.EscapeDataString(kw);
-                    string neSearch = HttpRequest("POST", "https://music.163.com/api/cloudsearch/pc?s=" + enc + "&type=1&limit=4", "https://music.163.com/");
-                    var root = jss.DeserializeObject(neSearch) as Dictionary<string, object>;
-                    var result = (root != null && root.ContainsKey("result")) ? root["result"] as Dictionary<string, object> : null;
-                    var songs = (result != null && result.ContainsKey("songs")) ? result["songs"] as object[] : null;
-                    if (songs != null)
+                    var list = new List<LyricCandidateInfo>();
+                    try
                     {
-                        foreach (var obj in songs)
+                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                        string enc = Uri.EscapeDataString(kw);
+                        string qqSearch = HttpGet("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=5&w=" + enc, "https://y.qq.com/");
+                        var qRoot = jss.DeserializeObject(qqSearch) as Dictionary<string, object>;
+                        var qData = (qRoot != null && qRoot.ContainsKey("data")) ? qRoot["data"] as Dictionary<string, object> : null;
+                        var qSong = (qData != null && qData.ContainsKey("song")) ? qData["song"] as Dictionary<string, object> : null;
+                        var qArr = (qSong != null && qSong.ContainsKey("list")) ? qSong["list"] as object[] : null;
+                        if (qArr != null)
                         {
-                            if (neList.Count >= 3) break;
-                            var s = obj as Dictionary<string, object>;
-                            if (s == null || !s.ContainsKey("id")) continue;
-                            string sid = Convert.ToString(s["id"]);
-                            string sname = s.ContainsKey("name") ? Convert.ToString(s["name"]) : "";
-                            int dur = s.ContainsKey("dt") ? (int)(Convert.ToDouble(s["dt"]) / 1000.0) : 0;
-                            string artist = "";
-                            if (s.ContainsKey("ar") && s["ar"] is object[])
+                            foreach (var obj in qArr)
                             {
-                                var ars = (object[])s["ar"];
-                                if (ars.Length > 0 && ars[0] is Dictionary<string, object>)
+                                if (list.Count >= 3) break;
+                                var s = obj as Dictionary<string, object>;
+                                if (s == null) continue;
+                                string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
+                                string sname = s.ContainsKey("songname") ? Convert.ToString(s["songname"]) : "";
+                                if (string.IsNullOrEmpty(mid) || string.IsNullOrEmpty(sname)) continue;
+                                int dur = s.ContainsKey("interval") ? Convert.ToInt32(s["interval"]) : 0;
+                                string qArtist = "";
+                                if (s.ContainsKey("singer") && s["singer"] is object[])
                                 {
-                                    var a0 = (Dictionary<string, object>)ars[0];
-                                    if (a0.ContainsKey("name")) artist = Convert.ToString(a0["name"]);
+                                    var sgs = (object[])s["singer"];
+                                    if (sgs.Length > 0 && sgs[0] is Dictionary<string, object>)
+                                    {
+                                        var a0 = (Dictionary<string, object>)sgs[0];
+                                        if (a0.ContainsKey("name")) qArtist = Convert.ToString(a0["name"]);
+                                    }
                                 }
+                                list.Add(new LyricCandidateInfo
+                                {
+                                    Source = "QQ 音乐",
+                                    Badge = "双语 LRC",
+                                    Title = sname,
+                                    Artist = qArtist,
+                                    DurationSec = dur,
+                                    QqSongMid = mid
+                                });
                             }
-                            neList.Add(new LyricCandidateInfo
-                            {
-                                Source = "网易云",
-                                Badge = "双语 LRC",
-                                Title = sname,
-                                Artist = artist,
-                                DurationSec = dur,
-                                NetEaseSongId = sid
-                            });
                         }
                     }
-                }
-                catch { }
+                    catch { }
+                    return list;
+                });
 
-                // 3. QQ Music candidates (up to 3)
-                var qqList = new List<LyricCandidateInfo>();
-                try
+                var tLrclib = Task.Run(() =>
                 {
-                    string enc = Uri.EscapeDataString(kw);
-                    string qqSearch = HttpGet("https://c.y.qq.com/soso/fcgi-bin/client_search_cp?format=json&p=1&n=5&w=" + enc, "https://y.qq.com/");
-                    var qRoot = jss.DeserializeObject(qqSearch) as Dictionary<string, object>;
-                    var qData = (qRoot != null && qRoot.ContainsKey("data")) ? qRoot["data"] as Dictionary<string, object> : null;
-                    var qSong = (qData != null && qData.ContainsKey("song")) ? qData["song"] as Dictionary<string, object> : null;
-                    var qArr = (qSong != null && qSong.ContainsKey("list")) ? qSong["list"] as object[] : null;
-                    if (qArr != null)
+                    var list = new List<LyricCandidateInfo>();
+                    try
                     {
-                        foreach (var obj in qArr)
+                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                        string enc = Uri.EscapeDataString(kw);
+                        string lrJson = HttpGet("https://lrclib.net/api/search?q=" + enc);
+                        var arr = jss.DeserializeObject(lrJson) as object[];
+                        if (arr != null)
                         {
-                            if (qqList.Count >= 3) break;
-                            var s = obj as Dictionary<string, object>;
-                            if (s == null) continue;
-                            string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
-                            string sname = s.ContainsKey("songname") ? Convert.ToString(s["songname"]) : "";
-                            if (string.IsNullOrEmpty(mid) || string.IsNullOrEmpty(sname)) continue;
-                            int dur = s.ContainsKey("interval") ? Convert.ToInt32(s["interval"]) : 0;
-                            string qArtist = "";
-                            if (s.ContainsKey("singer") && s["singer"] is object[])
+                            foreach (var obj in arr)
                             {
-                                var sgs = (object[])s["singer"];
-                                if (sgs.Length > 0 && sgs[0] is Dictionary<string, object>)
+                                if (list.Count >= 3) break;
+                                var item = obj as Dictionary<string, object>;
+                                if (item == null) continue;
+                                string synced = item.ContainsKey("syncedLyrics") ? Convert.ToString(item["syncedLyrics"]) : "";
+                                if (string.IsNullOrWhiteSpace(synced) || !RxLrcHasTime.IsMatch(synced)) continue;
+                                string sname = item.ContainsKey("trackName") ? Convert.ToString(item["trackName"]) : "";
+                                string artist = item.ContainsKey("artistName") ? Convert.ToString(item["artistName"]) : "";
+                                if (string.IsNullOrWhiteSpace(sname)) continue;
+                                int dur = 0;
+                                if (item.ContainsKey("duration") && item["duration"] != null)
                                 {
-                                    var a0 = (Dictionary<string, object>)sgs[0];
-                                    if (a0.ContainsKey("name")) qArtist = Convert.ToString(a0["name"]);
+                                    try { dur = (int)Math.Round(Convert.ToDouble(item["duration"])); } catch { }
                                 }
+                                list.Add(new LyricCandidateInfo
+                                {
+                                    Source = "LRCLIB",
+                                    Badge = "同步 LRC",
+                                    Title = sname,
+                                    Artist = artist,
+                                    DurationSec = dur,
+                                    LrcLibSynced = synced
+                                });
                             }
-                            qqList.Add(new LyricCandidateInfo
-                            {
-                                Source = "QQ 音乐",
-                                Badge = "双语 LRC",
-                                Title = sname,
-                                Artist = qArtist,
-                                DurationSec = dur,
-                                QqSongMid = mid
-                            });
                         }
                     }
-                }
-                catch { }
+                    catch { }
+                    return list;
+                });
+
+                Task.WaitAll(new Task[] { tKg, tNe, tQq, tLrclib });
+                var kgList = tKg.Result;
+                var neList = tNe.Result;
+                var qqList = tQq.Result;
+                var lrList = tLrclib.Result;
 
                 var merged = new List<LyricCandidateInfo>();
-                if (pref == "NetEase") { merged.AddRange(neList); merged.AddRange(qqList); merged.AddRange(kgList); }
-                else if (pref == "QQMusic") { merged.AddRange(qqList); merged.AddRange(kgList); merged.AddRange(neList); }
-                else { merged.AddRange(kgList); merged.AddRange(qqList); merged.AddRange(neList); }
+                if (pref == "NetEase") { merged.AddRange(neList); merged.AddRange(qqList); merged.AddRange(kgList); merged.AddRange(lrList); }
+                else if (pref == "QQMusic") { merged.AddRange(qqList); merged.AddRange(kgList); merged.AddRange(neList); merged.AddRange(lrList); }
+                else if (pref == "LrcLib") { merged.AddRange(lrList); merged.AddRange(kgList); merged.AddRange(qqList); merged.AddRange(neList); }
+                else { merged.AddRange(kgList); merged.AddRange(qqList); merged.AddRange(neList); merged.AddRange(lrList); }
                 return merged;
+            });
+        }
+
+        private static CachedLyrics FetchCandidateLyricsSync(LyricCandidateInfo cand)
+        {
+            if (cand == null) return null;
+            if (cand.Prefetched != null && !string.IsNullOrWhiteSpace(cand.Prefetched.Content))
+                return cand.Prefetched;
+
+            ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+            CachedLyrics fetched = null;
+            try
+            {
+                if (!string.IsNullOrEmpty(cand.KugouId) && !string.IsNullOrEmpty(cand.KugouAccessKey))
+                {
+                    try
+                    {
+                        string krcJson = HttpGet(string.Format("http://lyrics.kugou.com/download?ver=1&client=pc&id={0}&accesskey={1}&fmt=krc&charset=utf8", cand.KugouId, cand.KugouAccessKey));
+                        string b64 = ExtractJsonField(krcJson, "content");
+                        if (!string.IsNullOrEmpty(b64))
+                        {
+                            string decoded = DecodeKrc(Convert.FromBase64String(b64));
+                            if (!string.IsNullOrEmpty(decoded) && Regex.IsMatch(decoded, @"\[\d+,\d+\]"))
+                                fetched = new CachedLyrics { Source = "酷狗逐字", Format = "krc", Content = decoded, Duration = cand.DurationSec };
+                        }
+                    }
+                    catch { }
+                    if (fetched == null)
+                    {
+                        string lrcJson = HttpGet(string.Format("http://lyrics.kugou.com/download?ver=1&client=pc&id={0}&accesskey={1}&fmt=lrc&charset=utf8", cand.KugouId, cand.KugouAccessKey));
+                        string b64 = ExtractJsonField(lrcJson, "content");
+                        if (!string.IsNullOrEmpty(b64))
+                        {
+                            string lrc = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                            if (Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
+                                fetched = new CachedLyrics { Source = "酷狗歌词", Format = "lrc", Content = lrc, Duration = cand.DurationSec };
+                        }
+                    }
+                }
+                else if (!string.IsNullOrEmpty(cand.NetEaseSongId))
+                {
+                    var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                    string neLrc = HttpGet("https://music.163.com/api/song/lyric?id=" + cand.NetEaseSongId + "&lv=1&kv=1&tv=-1&rv=-1", "https://music.163.com/");
+                    var lrcRoot = jss.DeserializeObject(neLrc) as Dictionary<string, object>;
+                    if (lrcRoot != null)
+                    {
+                        string lrc = "", tlrc = "", rlrc = "";
+                        if (lrcRoot.ContainsKey("lrc") && lrcRoot["lrc"] is Dictionary<string, object>)
+                        {
+                            var ld = (Dictionary<string, object>)lrcRoot["lrc"];
+                            if (ld.ContainsKey("lyric")) lrc = Convert.ToString(ld["lyric"]);
+                        }
+                        if (lrcRoot.ContainsKey("tlyric") && lrcRoot["tlyric"] is Dictionary<string, object>)
+                        {
+                            var td = (Dictionary<string, object>)lrcRoot["tlyric"];
+                            if (td.ContainsKey("lyric")) tlrc = Convert.ToString(td["lyric"]);
+                        }
+                        if (lrcRoot.ContainsKey("romalrc") && lrcRoot["romalrc"] is Dictionary<string, object>)
+                        {
+                            var rd = (Dictionary<string, object>)lrcRoot["romalrc"];
+                            if (rd.ContainsKey("lyric")) rlrc = Convert.ToString(rd["lyric"]);
+                        }
+                        if (!string.IsNullOrWhiteSpace(lrc) && Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
+                            fetched = new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc, Duration = cand.DurationSec };
+                    }
+                }
+                else if (!string.IsNullOrEmpty(cand.QqSongMid))
+                {
+                    var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
+                    string qqLrc = HttpGet("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + Uri.EscapeDataString(cand.QqSongMid) + "&format=json&nobase64=1", "https://y.qq.com/");
+                    var lrcRoot = jss.DeserializeObject(qqLrc) as Dictionary<string, object>;
+                    if (lrcRoot != null)
+                    {
+                        string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
+                        string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
+                        if (!string.IsNullOrWhiteSpace(lrc) && Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
+                            fetched = new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = cand.DurationSec };
+                    }
+                }
+                else if (!string.IsNullOrWhiteSpace(cand.LrcLibSynced))
+                {
+                    if (RxLrcHasTime.IsMatch(cand.LrcLibSynced))
+                        fetched = new CachedLyrics { Source = "LRCLIB", Format = "lrc", Content = cand.LrcLibSynced, Duration = cand.DurationSec };
+                }
+            }
+            catch { }
+
+            if (fetched != null && !string.IsNullOrWhiteSpace(fetched.Content))
+                cand.Prefetched = fetched;
+            return fetched;
+        }
+
+        public Task<LyricCandidatePreview> PreviewLyricCandidateAsync(LyricCandidateInfo cand)
+        {
+            bool fc = _cfg.FilterCredits;
+            return Task.Run(() =>
+            {
+                var res = new LyricCandidatePreview();
+                if (cand == null)
+                {
+                    res.ErrorMessage = "无效候选项";
+                    return res;
+                }
+                CachedLyrics fetched = FetchCandidateLyricsSync(cand);
+                if (fetched == null || string.IsNullOrWhiteSpace(fetched.Content))
+                {
+                    res.ErrorMessage = "该版本暂未提供可用时间轴歌词";
+                    return res;
+                }
+                var parsed = ParseCachedLyricsReadOnly(fetched, fc);
+                if (parsed == null || parsed.Count == 0)
+                {
+                    res.ErrorMessage = "解析后无有效时间轴歌词行";
+                    return res;
+                }
+
+                bool hasWords = (fetched.Format == "krc") || parsed.Any(x => x.Words != null && x.Words.Count > 0);
+                bool hasTrans = parsed.Any(x => !string.IsNullOrWhiteSpace(x.Translation)) || !string.IsNullOrWhiteSpace(fetched.TranslationLrc);
+                bool hasRomaji = parsed.Any(x => !string.IsNullOrWhiteSpace(x.Romaji)) || !string.IsNullOrWhiteSpace(fetched.RomajiLrc);
+                var tags = new List<string>();
+                tags.Add(hasWords ? "逐字 KRC" : "同步 LRC");
+                if (hasTrans) tags.Add("含双语翻译");
+                if (hasRomaji) tags.Add("含注音");
+                tags.Add(parsed.Count + " 行");
+                res.SummaryBadge = string.Join(" · ", tags);
+
+                for (int i = 0; i < parsed.Count && res.SampleLines.Count < 4; i++)
+                {
+                    var line = parsed[i];
+                    string txt = (line.Text ?? "").Trim();
+                    if (string.IsNullOrEmpty(txt)) continue;
+                    int sec = Math.Max(0, (int)Math.Floor(line.Time));
+                    string ts = string.Format("{0:D2}:{1:D2}", sec / 60, sec % 60);
+                    string tr = (line.Translation ?? "").Trim();
+                    string rowText = string.IsNullOrEmpty(tr) ? (ts + "  " + txt) : (ts + "  " + txt + "  /  " + tr);
+                    res.SampleLines.Add(rowText);
+                }
+                res.Ok = res.SampleLines.Count > 0;
+                if (!res.Ok) res.ErrorMessage = "未提取到有效歌词文本";
+                return res;
             });
         }
 
@@ -5111,78 +5356,7 @@ namespace SnowLyricsApp
             string bindSongId = _currentSongId;
             return Task.Run(() =>
             {
-                ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                CachedLyrics fetched = null;
-                try
-                {
-                    if (!string.IsNullOrEmpty(cand.KugouId) && !string.IsNullOrEmpty(cand.KugouAccessKey))
-                    {
-                        try
-                        {
-                            string krcJson = HttpGet(string.Format("http://lyrics.kugou.com/download?ver=1&client=pc&id={0}&accesskey={1}&fmt=krc&charset=utf8", cand.KugouId, cand.KugouAccessKey));
-                            string b64 = ExtractJsonField(krcJson, "content");
-                            if (!string.IsNullOrEmpty(b64))
-                            {
-                                string decoded = DecodeKrc(Convert.FromBase64String(b64));
-                                if (!string.IsNullOrEmpty(decoded) && Regex.IsMatch(decoded, @"\[\d+,\d+\]"))
-                                    fetched = new CachedLyrics { Source = "酷狗逐字", Format = "krc", Content = decoded, Duration = cand.DurationSec };
-                            }
-                        }
-                        catch { }
-                        if (fetched == null)
-                        {
-                            string lrcJson = HttpGet(string.Format("http://lyrics.kugou.com/download?ver=1&client=pc&id={0}&accesskey={1}&fmt=lrc&charset=utf8", cand.KugouId, cand.KugouAccessKey));
-                            string b64 = ExtractJsonField(lrcJson, "content");
-                            if (!string.IsNullOrEmpty(b64))
-                            {
-                                string lrc = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
-                                if (Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
-                                    fetched = new CachedLyrics { Source = "酷狗歌词", Format = "lrc", Content = lrc, Duration = cand.DurationSec };
-                            }
-                        }
-                    }
-                    else if (!string.IsNullOrEmpty(cand.NetEaseSongId))
-                    {
-                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-                        string neLrc = HttpGet("https://music.163.com/api/song/lyric?id=" + cand.NetEaseSongId + "&lv=1&kv=1&tv=-1&rv=-1", "https://music.163.com/");
-                        var lrcRoot = jss.DeserializeObject(neLrc) as Dictionary<string, object>;
-                        if (lrcRoot != null)
-                        {
-                            string lrc = "", tlrc = "", rlrc = "";
-                            if (lrcRoot.ContainsKey("lrc") && lrcRoot["lrc"] is Dictionary<string, object>)
-                            {
-                                var ld = (Dictionary<string, object>)lrcRoot["lrc"];
-                                if (ld.ContainsKey("lyric")) lrc = Convert.ToString(ld["lyric"]);
-                            }
-                            if (lrcRoot.ContainsKey("tlyric") && lrcRoot["tlyric"] is Dictionary<string, object>)
-                            {
-                                var td = (Dictionary<string, object>)lrcRoot["tlyric"];
-                                if (td.ContainsKey("lyric")) tlrc = Convert.ToString(td["lyric"]);
-                            }
-                            if (lrcRoot.ContainsKey("romalrc") && lrcRoot["romalrc"] is Dictionary<string, object>)
-                            {
-                                var rd = (Dictionary<string, object>)lrcRoot["romalrc"];
-                                if (rd.ContainsKey("lyric")) rlrc = Convert.ToString(rd["lyric"]);
-                            }
-                            if (!string.IsNullOrWhiteSpace(lrc) && Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
-                                fetched = new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc, Duration = cand.DurationSec };
-                        }
-                    }
-                    else if (!string.IsNullOrEmpty(cand.QqSongMid))
-                    {
-                        var jss = new JavaScriptSerializer { MaxJsonLength = 8 * 1024 * 1024 };
-                        string qqLrc = HttpGet("https://c.y.qq.com/lyric/fcgi-bin/fcg_query_lyric_new.fcg?songmid=" + Uri.EscapeDataString(cand.QqSongMid) + "&format=json&nobase64=1", "https://y.qq.com/");
-                        var lrcRoot = jss.DeserializeObject(qqLrc) as Dictionary<string, object>;
-                        if (lrcRoot != null)
-                        {
-                            string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
-                            string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
-                            if (!string.IsNullOrWhiteSpace(lrc) && Regex.IsMatch(lrc, @"\[\d{1,2}:\d{2}"))
-                                fetched = new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = cand.DurationSec };
-                        }
-                    }
-                }
-                catch { }
+                CachedLyrics fetched = FetchCandidateLyricsSync(cand);
 
                 if (fetched == null || string.IsNullOrWhiteSpace(fetched.Content)) return false;
 
@@ -5462,6 +5636,246 @@ namespace SnowLyricsApp
             {
                 return Tuple.Create(false, ex.Message);
             }
+        }
+
+        private static Version ParseVersionSafe(string ver)
+        {
+            string s = (ver ?? "").Trim().TrimStart('v', 'V');
+            if (string.IsNullOrEmpty(s)) return new Version(0, 0, 0, 0);
+            if (!s.Contains(".")) s += ".0";
+            Version v;
+            if (Version.TryParse(s, out v)) return v;
+            var parts = s.Split('.');
+            int maj = 0, min = 0, bld = 0, rev = 0;
+            if (parts.Length > 0) int.TryParse(parts[0], out maj);
+            if (parts.Length > 1) int.TryParse(parts[1], out min);
+            if (parts.Length > 2) int.TryParse(parts[2], out bld);
+            if (parts.Length > 3) int.TryParse(parts[3], out rev);
+            return new Version(Math.Max(0, maj), Math.Max(0, min), Math.Max(0, bld), Math.Max(0, rev));
+        }
+
+        private static int CompareVersionStrings(string a, string b)
+        {
+            return ParseVersionSafe(a).CompareTo(ParseVersionSafe(b));
+        }
+
+        public Task<AppUpdateInfo> CheckForUpdateAsync()
+        {
+            return Task.Run(() =>
+            {
+                var info = new AppUpdateInfo { CurrentVersion = AppVersion };
+                try
+                {
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    long ts = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
+                    string url = UpdateManifestUrl + "?t=" + ts;
+                    var req = (HttpWebRequest)WebRequest.Create(url);
+                    req.Method = "GET";
+                    req.Timeout = 10000;
+                    req.ReadWriteTimeout = 10000;
+                    req.UserAgent = "SnowLyrics/" + AppVersion;
+
+                    string json;
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        json = sr.ReadToEnd();
+
+                    var jss = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
+                    var root = jss.DeserializeObject(json) as Dictionary<string, object>;
+                    if (root == null)
+                    {
+                        info.Error = "更新清单格式无效";
+                        return info;
+                    }
+
+                    string latest = root.ContainsKey("version") ? Convert.ToString(root["version"]).Trim() : "";
+                    if (string.IsNullOrEmpty(latest))
+                    {
+                        info.Error = "更新清单缺少版本号字段";
+                        return info;
+                    }
+
+                    info.LatestVersion = latest.TrimStart('v', 'V');
+                    info.HasUpdate = CompareVersionStrings(info.LatestVersion, AppVersion) > 0;
+                    info.ReleaseDate = root.ContainsKey("date") ? Convert.ToString(root["date"]) : "";
+                    info.SizeText = root.ContainsKey("sizeText") ? Convert.ToString(root["sizeText"]) : "";
+                    info.Sha256 = root.ContainsKey("sha256") ? Convert.ToString(root["sha256"]).Trim() : "";
+                    info.DownloadUrl = root.ContainsKey("downloadUrl") ? Convert.ToString(root["downloadUrl"]).Trim() : "";
+                    info.ReleaseUrl = root.ContainsKey("releaseUrl") ? Convert.ToString(root["releaseUrl"]).Trim() : "";
+
+                    if (root.ContainsKey("changelog"))
+                    {
+                        var clArr = root["changelog"] as object[];
+                        if (clArr != null)
+                        {
+                            var lines = new List<string>();
+                            for (int i = 0; i < clArr.Length; i++)
+                            {
+                                string ln = Convert.ToString(clArr[i] ?? "").Trim();
+                                if (!string.IsNullOrEmpty(ln)) lines.Add("· " + ln);
+                            }
+                            info.Changelog = string.Join("\n", lines);
+                        }
+                        else
+                        {
+                            info.Changelog = Convert.ToString(root["changelog"] ?? "").Trim();
+                        }
+                    }
+
+                    info.Success = true;
+                    return info;
+                }
+                catch (WebException wex)
+                {
+                    var resp = wex.Response as HttpWebResponse;
+                    if (resp != null && resp.StatusCode == HttpStatusCode.NotFound)
+                        info.Error = "线上尚未发布更新清单（请先同步最新版至下载站）";
+                    else
+                        info.Error = "检查更新失败：" + wex.Message;
+                    return info;
+                }
+                catch (Exception ex)
+                {
+                    info.Error = "检查更新失败：" + ex.Message;
+                    return info;
+                }
+            });
+        }
+
+        public Task<Tuple<bool, string>> DownloadAndApplyUpdateAsync(AppUpdateInfo info, Action<int, string> onProgress)
+        {
+            return Task.Run(() =>
+            {
+                if (info == null || string.IsNullOrWhiteSpace(info.DownloadUrl))
+                    return Tuple.Create(false, "未找到有效更新包下载地址");
+
+                string tmpDir = IOPath.Combine(_baseDir, "update_tmp");
+                try
+                {
+                    if (Directory.Exists(tmpDir))
+                        Directory.Delete(tmpDir, true);
+                    Directory.CreateDirectory(tmpDir);
+
+                    string zipPath = IOPath.Combine(tmpDir, "SnowLyrics-update.zip");
+                    string extractDir = IOPath.Combine(tmpDir, "extracted");
+                    Directory.CreateDirectory(extractDir);
+
+                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
+                    if (onProgress != null) onProgress(0, "正在连接下载站...");
+
+                    var req = (HttpWebRequest)WebRequest.Create(info.DownloadUrl);
+                    req.Method = "GET";
+                    req.Timeout = 30000;
+                    req.ReadWriteTimeout = 30000;
+                    req.UserAgent = "SnowLyrics/" + AppVersion;
+
+                    using (var resp = (HttpWebResponse)req.GetResponse())
+                    using (var rs = resp.GetResponseStream())
+                    using (var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        long total = resp.ContentLength;
+                        byte[] buf = new byte[65536];
+                        long readSum = 0;
+                        int lastPct = -1;
+                        int n;
+                        while ((n = rs.Read(buf, 0, buf.Length)) > 0)
+                        {
+                            fs.Write(buf, 0, n);
+                            readSum += n;
+                            if (total > 0 && onProgress != null)
+                            {
+                                int pct = (int)Math.Min(92, (readSum * 92L) / total);
+                                if (pct != lastPct)
+                                {
+                                    lastPct = pct;
+                                    onProgress(pct, string.Format("正在下载更新包 ({0:0.0} / {1:0.0} MB)...", readSum / 1048576.0, total / 1048576.0));
+                                }
+                            }
+                        }
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(info.Sha256))
+                    {
+                        if (onProgress != null) onProgress(94, "正在校验 SHA256...");
+                        string actualHex;
+                        using (var sha = SHA256.Create())
+                        using (var fs = File.OpenRead(zipPath))
+                        {
+                            byte[] hash = sha.ComputeHash(fs);
+                            var sb = new StringBuilder(64);
+                            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
+                            actualHex = sb.ToString();
+                        }
+                        if (!string.Equals(actualHex, info.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                        {
+                            try { File.Delete(zipPath); } catch { }
+                            return Tuple.Create(false, "SHA256 校验失败，已中止更新");
+                        }
+                    }
+
+                    if (onProgress != null) onProgress(97, "正在解压更新包...");
+                    ZipFile.ExtractToDirectory(zipPath, extractDir);
+
+                    string newExe = IOPath.Combine(extractDir, "SnowLyrics.exe");
+                    if (!File.Exists(newExe))
+                        return Tuple.Create(false, "安装包异常：未在解压目录中找到 SnowLyrics.exe");
+
+                    string psPath = IOPath.Combine(tmpDir, "apply-update.ps1");
+                    int pid = Process.GetCurrentProcess().Id;
+                    string psScript =
+                        "param([int]$ParentPid, [string]$SrcDir, [string]$DstDir, [string]$TmpDir)\r\n" +
+                        "$ErrorActionPreference = 'Stop'\r\n" +
+                        "$wait = 0\r\n" +
+                        "while ($wait -lt 60) {\r\n" +
+                        "    $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue\r\n" +
+                        "    if (-not $p) { break }\r\n" +
+                        "    Start-Sleep -Milliseconds 250\r\n" +
+                        "    $wait++\r\n" +
+                        "}\r\n" +
+                        "if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) {\r\n" +
+                        "    Stop-Process -Id $ParentPid -Force -ErrorAction SilentlyContinue\r\n" +
+                        "    Start-Sleep -Milliseconds 400\r\n" +
+                        "}\r\n" +
+                        "$skipTop = @('config.json','cache','webview_data','webview2_data','update_tmp','screenshots','dist','logs')\r\n" +
+                        "$items = Get-ChildItem -Path $SrcDir -Recurse -File\r\n" +
+                        "foreach ($f in $items) {\r\n" +
+                        "    $rel = $f.FullName.Substring($SrcDir.Length).TrimStart('\\','/')\r\n" +
+                        "    $top = ($rel -split '[\\\\/]')[0]\r\n" +
+                        "    if ($skipTop -contains $top.ToLowerInvariant()) { continue }\r\n" +
+                        "    $target = Join-Path $DstDir $rel\r\n" +
+                        "    $parent = Split-Path -Parent $target\r\n" +
+                        "    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }\r\n" +
+                        "    Copy-Item -Path $f.FullName -Destination $target -Force\r\n" +
+                        "}\r\n" +
+                        "$exe = Join-Path $DstDir 'SnowLyrics.exe'\r\n" +
+                        "if (Test-Path $exe) {\r\n" +
+                        "    Start-Process -FilePath $exe -WorkingDirectory $DstDir\r\n" +
+                        "}\r\n" +
+                        "Start-Sleep -Milliseconds 300\r\n" +
+                        "Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue\r\n";
+
+                    File.WriteAllText(psPath, psScript, new UTF8Encoding(false));
+
+                    if (onProgress != null) onProgress(100, "准备重启应用新版...");
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = "powershell.exe",
+                        Arguments = string.Format(
+                            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -ParentPid {1} -SrcDir \"{2}\" -DstDir \"{3}\" -TmpDir \"{4}\"",
+                            psPath, pid, extractDir, _baseDir.TrimEnd('\\'), tmpDir),
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    Process.Start(psi);
+
+                    Dispatcher.BeginInvoke(new Action(() => ExitApplication()));
+                    return Tuple.Create(true, "正在自动重启并应用更新...");
+                }
+                catch (Exception ex)
+                {
+                    return Tuple.Create(false, "应用更新失败：" + ex.Message);
+                }
+            });
         }
 
         public List<Tuple<double, string>> GetLyricLinesSnapshot()
@@ -7131,15 +7545,13 @@ namespace SnowLyricsApp
             catch { }
         }
 
-        private List<LyricLine> ParseCachedLyrics(CachedLyrics res)
+        private static List<LyricLine> ParseCachedLyricsReadOnly(CachedLyrics res, bool filterCredits)
         {
             if (res == null || string.IsNullOrWhiteSpace(res.Content)) return new List<LyricLine>();
-            bool fc = _cfg.FilterCredits;
-            _lastAppliedFilterCredits = fc;
             List<LyricLine> list;
-            if (res.Format == "folia") list = ParseFoliaJson(res.Content, fc);
-            else if (res.Format == "krc") list = ParseKrc(res.Content, fc);
-            else return ParseLrc(res.Content, res.TranslationLrc, res.RomajiLrc, fc);
+            if (res.Format == "folia") list = ParseFoliaJson(res.Content, filterCredits);
+            else if (res.Format == "krc") list = ParseKrc(res.Content, filterCredits);
+            else return ParseLrc(res.Content, res.TranslationLrc, res.RomajiLrc, filterCredits);
 
             if (list != null && list.Count > 0)
             {
@@ -7149,6 +7561,13 @@ namespace SnowLyricsApp
                     MergeExtraTrackByTime(list, res.RomajiLrc, false);
             }
             return list;
+        }
+
+        private List<LyricLine> ParseCachedLyrics(CachedLyrics res)
+        {
+            bool fc = _cfg.FilterCredits;
+            _lastAppliedFilterCredits = fc;
+            return ParseCachedLyricsReadOnly(res, fc);
         }
 
         private static bool LooksLikeForeignLyrics(string text)

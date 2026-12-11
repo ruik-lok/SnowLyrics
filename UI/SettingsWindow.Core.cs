@@ -162,6 +162,15 @@ namespace SnowLyricsApp
         private Border _pillFoliaMod;
         private TextBlock _lblFoliaMod;
 
+        private Border _pillUpdateState;
+        private TextBlock _lblUpdateState;
+        private TextBlock _lblUpdateLog;
+        private ProgressBar _pbUpdate;
+        private Button _btnCheckUpdate;
+        private Button _btnApplyUpdate;
+        private AppUpdateInfo _latestUpdateInfo;
+        private bool _isUpdatingApp = false;
+
         private Run _runFontSizeVal;
         private Run _runSubFontScaleVal;
         private Run _runLineGapScaleVal;
@@ -1097,8 +1106,12 @@ namespace SnowLyricsApp
         private void RefreshLiveStatus()
         {
             if (!IsVisible) return;
-            _lblNowPlaying.Text = _host.GetNowPlayingDisplay();
-            _lblSourceBadge.Text = _host.GetLyricSourceBadge();
+            string npText = _host.GetNowPlayingDisplay();
+            string srcBadge = _host.GetLyricSourceBadge();
+            _lblNowPlaying.Text = npText;
+            _lblNowPlaying.ToolTip = npText;
+            _lblSourceBadge.Text = srcBadge;
+            _lblSourceBadge.ToolTip = srcBadge;
             if (_lblLiveTimer != null) _lblLiveTimer.Text = _host.GetCurrentTimeDisplay();
             if (_runOffsetVal != null) _runOffsetVal.Text = string.Format("{0:+0.0;-0.0;0.0}", _host.GetTimeOffset());
             if (_lblSyncModeBadge != null) _lblSyncModeBadge.Text = _host.GetSyncModeDisplay();
@@ -1191,7 +1204,7 @@ namespace SnowLyricsApp
             lblBrand.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
             var lblVer = new TextBlock
             {
-                Text = "模块化设置 · v8.0",
+                Text = "模块化设置 · v" + SnowLyricsWindow.AppVersion,
                 FontSize = 11.5,
                 Margin = new Thickness(0, 1, 0, 0)
             };
@@ -1307,7 +1320,8 @@ namespace SnowLyricsApp
                 Padding = new Thickness(10, 5, 8, 5),
                 HorizontalAlignment = HorizontalAlignment.Right,
                 VerticalAlignment = VerticalAlignment.Center,
-                MaxWidth = 280
+                Margin = new Thickness(12, 0, 0, 0),
+                MaxWidth = 330
             };
             npCard.SetResourceReference(Border.BackgroundProperty, "CardBrush");
             npCard.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
@@ -1328,7 +1342,7 @@ namespace SnowLyricsApp
                 Text = "已与本地配置同步",
                 FontSize = 11.5,
                 FontWeight = FontWeights.Medium,
-                MaxWidth = 155,
+                MaxWidth = 150,
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 6, 0)
@@ -1347,7 +1361,9 @@ namespace SnowLyricsApp
             {
                 Text = "待机中",
                 FontSize = 11,
-                FontWeight = FontWeights.SemiBold
+                FontWeight = FontWeights.SemiBold,
+                MaxWidth = 118,
+                TextTrimming = TextTrimming.CharacterEllipsis
             };
             _lblSourceBadge.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
             badge.Child = _lblSourceBadge;
@@ -1712,8 +1728,36 @@ namespace SnowLyricsApp
             foreach (var kv in _navButtons)
                 kv.Value.Tag = (kv.Key == key) ? "Active" : null;
 
-            if (key == "System") RefreshCacheInfo();
+            if (key == "System")
+            {
+                RefreshCacheInfo();
+                RefreshFoliaCard();
+            }
             if (key == "Lyrics") UpdateLyricSyncPicker();
+        }
+
+        public void OpenLyricsSearch()
+        {
+            SwitchTab("Lyrics", true);
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ScrollViewer sv;
+                if (_pageScrolls.TryGetValue("Lyrics", out sv) && sv != null)
+                    sv.ScrollToBottom();
+                if (_txtManualSearch != null)
+                {
+                    if (string.IsNullOrWhiteSpace(_txtManualSearch.Text))
+                    {
+                        string seed = _host.GetActiveSearchSeed();
+                        if (!string.IsNullOrEmpty(seed))
+                            _txtManualSearch.Text = seed;
+                    }
+                    _txtManualSearch.Focus();
+                    _txtManualSearch.SelectAll();
+                }
+                if (_host.HasActiveSong() && !_isSearching)
+                    ExecuteManualSearch();
+            }), System.Windows.Threading.DispatcherPriority.Loaded);
         }
 
         private Grid MakeSectionCard(string title, string subtitle, UIElement body, UIElement headerRight = null, bool collapsible = false, bool defaultExpanded = true, string iconKey = null)

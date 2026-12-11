@@ -1,9 +1,23 @@
-$ErrorActionPreference = 'Stop'
+﻿$ErrorActionPreference = 'Stop'
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
+$snowCs = Join-Path $root 'SnowLyrics.cs'
+if (-not (Test-Path $snowCs)) {
+    throw "未找到源码文件: $snowCs"
+}
+
+$srcText = Get-Content -Path $snowCs -Raw -Encoding UTF8
+$verMatch = [regex]::Match($srcText, 'AppVersion\s*=\s*"([0-9]+(?:\.[0-9]+)+)"')
+if (-not $verMatch.Success) {
+    throw "未能从 SnowLyrics.cs 提取 AppVersion"
+}
+$appVer = $verMatch.Groups[1].Value
+
 $distDir = Join-Path $root 'dist'
 $stageDir = Join-Path $distDir '_stage'
-$zipPath = Join-Path $distDir 'SnowLyrics-v8.0-win64.zip'
+$zipName = "SnowLyrics-v$appVer-win64.zip"
+$zipPath = Join-Path $distDir $zipName
+$versionJsonPath = Join-Path $distDir 'version.json'
 
 # 1. Rebuild SnowLyrics.exe via build.ps1
 $buildScript = Join-Path $root 'build.ps1'
@@ -49,7 +63,33 @@ Compress-Archive -Path (Join-Path $stageDir '*') -DestinationPath $zipPath -Comp
 Remove-Item -Path $stageDir -Recurse -Force
 
 $zipInfo = Get-Item $zipPath
-$sizeMb = [Math]::Round($zipInfo.Length / 1MB, 2)
+$sizeMbExact = $zipInfo.Length / 1MB
+$sizeMb = [Math]::Round($sizeMbExact, 2)
+$sizeText = ("{0:0.0} MB" -f $sizeMbExact)
+$sha256 = (Get-FileHash -Path $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+$todayStr = (Get-Date).ToString('yyyy-MM-dd')
+
+$manifestObj = [ordered]@{
+    version     = $appVer
+    date        = $todayStr
+    sizeBytes   = $zipInfo.Length
+    sizeText    = $sizeText
+    sha256      = $sha256
+    downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
+    releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
+    changelog   = @(
+        '手动搜词升级为酷狗/QQ/网易/LRCLIB 四源并行检索，支持内联预览歌词与托盘一键直达',
+        '新增应用内检查更新与 SHA256 校验一键热替换升级',
+        '修复设置中心右上角长歌词源徽章裁切问题，打包脚本自动同步版本号与更新清单'
+    )
+}
+$manifestJson = $manifestObj | ConvertTo-Json -Depth 4
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+[System.IO.File]::WriteAllText($versionJsonPath, $manifestJson, $utf8NoBom)
+
+Write-Output ("RELEASE_VERSION=" + $appVer)
 Write-Output ("RELEASE_ZIP=" + $zipInfo.FullName)
 Write-Output ("ZIP_SIZE_MB=" + $sizeMb)
+Write-Output ("ZIP_SHA256=" + $sha256)
+Write-Output ("VERSION_JSON=" + $versionJsonPath)
 Write-Output ("FILE_COUNT=" + $stagedCount)

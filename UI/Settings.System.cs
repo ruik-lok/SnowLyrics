@@ -98,6 +98,166 @@ namespace SnowLyricsApp
 
             panel.Children.Add(MakeSectionCard("Folia 播放器联动", "检测实时时钟直连通道与 Folium 桌面联动模组状态", foliaBody, null, true, true, "layers"));
 
+            // ==================== Card 1.8: Online Update ====================
+            var updateBody = new StackPanel();
+            updateBody.Children.Add(MakeFoliaStatusRow(
+                "当前版本 v" + SnowLyricsWindow.AppVersion,
+                "支持从思齐下载中心 (xz.saisqi.xyz) 检测新版并校验 SHA256 一键升级",
+                out _pillUpdateState,
+                out _lblUpdateState));
+            _lblUpdateState.Text = "未检查";
+            _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "Paper2Brush");
+            _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+
+            _lblUpdateLog = new TextBlock
+            {
+                Text = "点击「检查更新」获取最新发布说明；下载后自动校验完整性并重启替换",
+                FontSize = 11.5,
+                LineHeight = 18,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 4, 0, 8)
+            };
+            _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            updateBody.Children.Add(_lblUpdateLog);
+
+            _pbUpdate = new ProgressBar
+            {
+                Height = 6,
+                Minimum = 0,
+                Maximum = 100,
+                Value = 0,
+                Margin = new Thickness(0, 0, 0, 10),
+                Visibility = Visibility.Collapsed
+            };
+            _pbUpdate.SetResourceReference(ProgressBar.ForegroundProperty, "AccentBrush");
+            _pbUpdate.SetResourceReference(ProgressBar.BackgroundProperty, "Paper2Brush");
+            _pbUpdate.SetResourceReference(ProgressBar.BorderBrushProperty, "LineBrush");
+            updateBody.Children.Add(_pbUpdate);
+
+            var updateBtns = new Grid();
+            updateBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updateBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            updateBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            updateBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            updateBtns.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            _btnCheckUpdate = new Button
+            {
+                Content = "检查更新",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(10, 7, 10, 7)
+            };
+            _btnCheckUpdate.Click += async (s, e) =>
+            {
+                if (_isUpdatingApp) return;
+                _btnCheckUpdate.IsEnabled = false;
+                _btnApplyUpdate.IsEnabled = false;
+                _lblUpdateState.Text = "检查中...";
+                _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                _lblUpdateLog.Text = "正在连接 xz.saisqi.xyz 获取最新版本信息...";
+                _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+
+                var res = await _host.CheckForUpdateAsync();
+                _latestUpdateInfo = res;
+                _btnCheckUpdate.IsEnabled = true;
+
+                if (res == null || !res.Success)
+                {
+                    _lblUpdateState.Text = "检查失败";
+                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "DangerHoverBgBrush");
+                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                    _lblUpdateLog.Text = (res != null && !string.IsNullOrEmpty(res.Error)) ? res.Error : "无法获取版本信息";
+                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                }
+                else if (res.HasUpdate)
+                {
+                    _lblUpdateState.Text = "发现 v" + res.LatestVersion;
+                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                    string meta = "最新版本 v" + res.LatestVersion;
+                    if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += " · " + res.ReleaseDate;
+                    if (!string.IsNullOrEmpty(res.SizeText)) meta += " · " + res.SizeText;
+                    _lblUpdateLog.Text = string.IsNullOrEmpty(res.Changelog) ? meta : (meta + "\n" + res.Changelog);
+                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+                    _btnApplyUpdate.IsEnabled = !string.IsNullOrEmpty(res.DownloadUrl);
+                }
+                else
+                {
+                    _lblUpdateState.Text = "已是最新";
+                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "SuccessSoftBrush");
+                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
+                    string meta = "当前 v" + SnowLyricsWindow.AppVersion + " 已是线上最新版本";
+                    if (!string.IsNullOrEmpty(res.ReleaseDate)) meta += "（发布于 " + res.ReleaseDate + "）";
+                    _lblUpdateLog.Text = meta;
+                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+                    _btnApplyUpdate.IsEnabled = false;
+                }
+            };
+            Grid.SetColumn(_btnCheckUpdate, 0);
+            updateBtns.Children.Add(_btnCheckUpdate);
+
+            _btnApplyUpdate = new Button
+            {
+                Content = "立即更新并重启",
+                Style = (Style)FindResource("AccentButtonStyle"),
+                Padding = new Thickness(10, 7, 10, 7),
+                IsEnabled = false
+            };
+            _btnApplyUpdate.Click += async (s, e) =>
+            {
+                if (_isUpdatingApp || _latestUpdateInfo == null || !_latestUpdateInfo.HasUpdate) return;
+                _isUpdatingApp = true;
+                _btnCheckUpdate.IsEnabled = false;
+                _btnApplyUpdate.IsEnabled = false;
+                _pbUpdate.Value = 0;
+                _pbUpdate.Visibility = Visibility.Visible;
+                _lblUpdateState.Text = "升级中...";
+                _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
+                _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+
+                var updRes = await _host.DownloadAndApplyUpdateAsync(_latestUpdateInfo, (pct, msg) =>
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _pbUpdate.Value = pct;
+                        _lblUpdateLog.Text = msg;
+                        _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                    }));
+                });
+
+                if (updRes == null || !updRes.Item1)
+                {
+                    _isUpdatingApp = false;
+                    _pbUpdate.Visibility = Visibility.Collapsed;
+                    _btnCheckUpdate.IsEnabled = true;
+                    _btnApplyUpdate.IsEnabled = true;
+                    _lblUpdateState.Text = "更新失败";
+                    _pillUpdateState.SetResourceReference(Border.BackgroundProperty, "DangerHoverBgBrush");
+                    _lblUpdateState.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                    _lblUpdateLog.Text = (updRes != null && !string.IsNullOrEmpty(updRes.Item2)) ? updRes.Item2 : "更新过程中出现错误";
+                    _lblUpdateLog.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                }
+            };
+            Grid.SetColumn(_btnApplyUpdate, 2);
+            updateBtns.Children.Add(_btnApplyUpdate);
+
+            var btnOpenSite = new Button
+            {
+                Content = "打开下载站",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(10, 7, 10, 7)
+            };
+            btnOpenSite.Click += (s, e) =>
+            {
+                try { Process.Start(new ProcessStartInfo(SnowLyricsWindow.DownloadSiteUrl) { UseShellExecute = true }); } catch { }
+            };
+            Grid.SetColumn(btnOpenSite, 4);
+            updateBtns.Children.Add(btnOpenSite);
+            updateBody.Children.Add(updateBtns);
+
+            panel.Children.Add(MakeSectionCard("软件版本与在线更新", "自动比对线上版本、校验 SHA256 并无缝热替换升级", updateBody, null, true, true, "sun"));
+
             // ==================== Card 2: Global Shortcuts ====================
             var card2Body = new StackPanel();
             var btnResetHotkeys = new Button { Content = "恢复默认", Style = (Style)FindResource("SubtleGhostButtonStyle") };

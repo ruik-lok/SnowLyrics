@@ -323,7 +323,7 @@ namespace SnowLyricsApp
 
             _lblSearchStatus = new TextBlock
             {
-                Text = "点击「检索候选」可对比酷狗逐字 KRC / 网易云多版本歌词，点选即永久绑定当前歌曲",
+                Text = "支持 酷狗 KRC / QQ 音乐 / 网易云 / LRCLIB 四源并行检索，可先点「预览」核对歌词再「选用」",
                 FontSize = 11.5,
                 LineHeight = 18,
                 Margin = new Thickness(2, 6, 0, 0)
@@ -335,7 +335,7 @@ namespace SnowLyricsApp
             {
                 CornerRadius = new CornerRadius(10),
                 BorderThickness = new Thickness(1),
-                MaxHeight = 172,
+                MaxHeight = 260,
                 Padding = new Thickness(4),
                 Margin = new Thickness(0, 8, 0, 0),
                 Visibility = Visibility.Collapsed
@@ -515,7 +515,7 @@ namespace SnowLyricsApp
             int seq = ++_searchSeq;
             _btnManualSearch.IsEnabled = false;
             _btnManualSearch.Content = "检索中…";
-            _lblSearchStatus.Text = "正在从酷狗 / 网易云检索「" + kw + "」多版本候选…";
+            _lblSearchStatus.Text = "正在从酷狗 / QQ 音乐 / 网易云 / LRCLIB 并行检索「" + kw + "」多版本候选…";
             _lblSearchStatus.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
 
             try
@@ -540,14 +540,15 @@ namespace SnowLyricsApp
                             {
                                 CornerRadius = new CornerRadius(7),
                                 Padding = new Thickness(10, 6, 10, 6),
-                                Margin = new Thickness(0, 1, 0, 1),
-                                Cursor = Cursors.Hand,
+                                Margin = new Thickness(0, 2, 0, 2),
                                 Background = Brushes.Transparent
                             };
 
+                            var rowStack = new StackPanel();
                             var g = new Grid();
                             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                             g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                             g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
@@ -591,21 +592,121 @@ namespace SnowLyricsApp
                             Grid.SetColumn(durTb, 2);
                             g.Children.Add(durTb);
 
-                            var actTb = new TextBlock
+                            var btnPreview = new Button
                             {
-                                Text = "选用",
+                                Content = "预览",
+                                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                                FontSize = 11.5,
+                                Padding = new Thickness(8, 3, 8, 3),
+                                Margin = new Thickness(0, 0, 6, 0),
+                                VerticalAlignment = VerticalAlignment.Center,
+                                Cursor = Cursors.Hand
+                            };
+                            Grid.SetColumn(btnPreview, 3);
+                            g.Children.Add(btnPreview);
+
+                            var btnApply = new Button
+                            {
+                                Content = "选用",
+                                Style = (Style)FindResource("AccentButtonStyle"),
                                 FontSize = 11.5,
                                 FontWeight = FontWeights.SemiBold,
-                                VerticalAlignment = VerticalAlignment.Center
+                                Padding = new Thickness(10, 3, 10, 3),
+                                VerticalAlignment = VerticalAlignment.Center,
+                                Cursor = Cursors.Hand
                             };
-                            actTb.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
-                            Grid.SetColumn(actTb, 3);
-                            g.Children.Add(actTb);
+                            Grid.SetColumn(btnApply, 4);
+                            g.Children.Add(btnApply);
 
-                            row.Child = g;
-                            row.MouseEnter += (s, e) => row.SetResourceReference(Border.BackgroundProperty, "Paper2Brush");
-                            row.MouseLeave += (s, e) => row.Background = Brushes.Transparent;
-                            row.MouseLeftButtonDown += async (s, e) =>
+                            var previewBox = new Border
+                            {
+                                CornerRadius = new CornerRadius(7),
+                                BorderThickness = new Thickness(1),
+                                Padding = new Thickness(10, 7, 10, 7),
+                                Margin = new Thickness(0, 6, 0, 2),
+                                Visibility = Visibility.Collapsed
+                            };
+                            previewBox.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+                            previewBox.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+
+                            var previewStack = new StackPanel();
+                            var previewHead = new TextBlock
+                            {
+                                FontSize = 11,
+                                FontWeight = FontWeights.SemiBold,
+                                Margin = new Thickness(0, 0, 0, 4)
+                            };
+                            previewHead.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                            var previewLines = new StackPanel();
+                            previewStack.Children.Add(previewHead);
+                            previewStack.Children.Add(previewLines);
+                            previewBox.Child = previewStack;
+
+                            rowStack.Children.Add(g);
+                            rowStack.Children.Add(previewBox);
+                            row.Child = rowStack;
+
+                            bool previewLoaded = false;
+                            bool isLoadingPreview = false;
+
+                            btnPreview.Click += async (s, e) =>
+                            {
+                                if (previewBox.Visibility == Visibility.Visible)
+                                {
+                                    previewBox.Visibility = Visibility.Collapsed;
+                                    btnPreview.Content = "预览";
+                                    return;
+                                }
+                                previewBox.Visibility = Visibility.Visible;
+                                btnPreview.Content = "收起";
+                                if (previewLoaded || isLoadingPreview) return;
+
+                                isLoadingPreview = true;
+                                previewHead.Text = "正在获取歌词预览…";
+                                previewHead.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+                                previewLines.Children.Clear();
+                                try
+                                {
+                                    var prev = await _host.PreviewLyricCandidateAsync(c);
+                                    if (prev != null && prev.Ok)
+                                    {
+                                        previewLoaded = true;
+                                        previewHead.Text = prev.SummaryBadge;
+                                        previewHead.SetResourceReference(TextBlock.ForegroundProperty, "AccentBrush");
+                                        for (int li = 0; li < prev.SampleLines.Count; li++)
+                                        {
+                                            var lineTb = new TextBlock
+                                            {
+                                                Text = prev.SampleLines[li],
+                                                FontFamily = new MediaFontFamily("Consolas, Microsoft YaHei UI"),
+                                                FontSize = 11.5,
+                                                TextTrimming = TextTrimming.CharacterEllipsis,
+                                                Margin = new Thickness(0, 1, 0, 1)
+                                            };
+                                            lineTb.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+                                            previewLines.Children.Add(lineTb);
+                                        }
+                                    }
+                                    else
+                                    {
+                                        previewHead.Text = (prev != null && !string.IsNullOrEmpty(prev.ErrorMessage))
+                                            ? prev.ErrorMessage
+                                            : "预览加载失败";
+                                        previewHead.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                                    }
+                                }
+                                catch
+                                {
+                                    previewHead.Text = "预览加载失败，请检查网络";
+                                    previewHead.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+                                }
+                                finally
+                                {
+                                    isLoadingPreview = false;
+                                }
+                            };
+
+                            btnApply.Click += async (s, e) =>
                             {
                                 if (_isApplyingCandidate) return;
                                 _isApplyingCandidate = true;
@@ -638,10 +739,13 @@ namespace SnowLyricsApp
                                     _candStack.IsEnabled = true;
                                 }
                             };
+
+                            row.MouseEnter += (s, e) => row.SetResourceReference(Border.BackgroundProperty, "Paper2Brush");
+                            row.MouseLeave += (s, e) => row.Background = Brushes.Transparent;
                             _candStack.Children.Add(row);
                         }
                         _candCard.Visibility = Visibility.Visible;
-                        _lblSearchStatus.Text = "找到 " + cands.Count + " 个版本 · 点击任意一条即可立即预览并永久绑定当前歌曲";
+                        _lblSearchStatus.Text = "找到 " + cands.Count + " 个版本 · 可先点「预览」确认内容，再点「选用」永久绑定当前歌曲";
                         _lblSearchStatus.SetResourceReference(TextBlock.ForegroundProperty, "SuccessBrush");
                     }
                 }
