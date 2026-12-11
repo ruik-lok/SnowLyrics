@@ -12,8 +12,8 @@
 
 ## 下载与快速使用
 
-- **GitHub Releases 发布页（推荐）**：https://github.com/ruik-lok/SnowLyrics/releases/latest
-- **绿色便携包直链（`v8.0`）**：https://github.com/ruik-lok/SnowLyrics/releases/download/v8.0/SnowLyrics-v8.0-win64.zip
+- **思齐下载中心（国内高速直链 · 推荐）**：https://xz.saisqi.xyz/ （[Windows 绿色便携包直链](https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip)）
+- **GitHub Releases（`v8.0`）**：https://github.com/ruik-lok/SnowLyrics/releases/latest （[GitHub 直链](https://github.com/ruik-lok/SnowLyrics/releases/download/v8.0/SnowLyrics-v8.0-win64.zip)）
 
 > 解压至非 `C:` 盘任意目录，直接运行 `SnowLyrics.exe` 即可使用（无需额外安装）。Folia 播放器用户可在 **「设置 → 系统与维护 → Folia 播放器联动」** 一键安装桥接模组，实现打开 Folia 自启、关闭同步退出与进度条快捷按钮。
 
