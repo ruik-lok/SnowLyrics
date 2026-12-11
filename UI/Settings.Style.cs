@@ -628,13 +628,30 @@ namespace SnowLyricsApp
             }
         }
 
+        private static bool CheckFontSupportsCjk(MediaFontFamily sf)
+        {
+            if (sf == null) return false;
+            try
+            {
+                foreach (var tf in sf.GetTypefaces())
+                {
+                    GlyphTypeface gtf;
+                    if (!tf.TryGetGlyphTypeface(out gtf) || gtf == null) continue;
+                    return gtf.CharacterToGlyphMap.ContainsKey(0x6C38)
+                        && gtf.CharacterToGlyphMap.ContainsKey(0x6B4C);
+                }
+            }
+            catch { }
+            return false;
+        }
+
         private void OpenFontPickerDialog()
         {
             var dlg = new Window
             {
                 Title = "本机全部字体与已导入字体",
-                Width = 460,
-                Height = 460,
+                Width = 580,
+                Height = 520,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
                 FontFamily = new MediaFontFamily("Microsoft YaHei UI"),
@@ -647,13 +664,50 @@ namespace SnowLyricsApp
             dlg.SourceInitialized += (ds, de) => ApplyWin11Chrome(dlg);
 
             var dock = new DockPanel { Margin = new Thickness(16, 12, 16, 14) };
-            var hdr = MakeSectionHeader("选择任意字体（点击即实时预览到桌面）", "支持检索本机已装字库，或点击主界面「+ 导入字体」加载 E 盘外部 .ttf/.otf");
+            var hdr = MakeSectionHeader("选择任意字体（支持实时中文样句预览）", "纯英文字体无中文字形会回退默认中文；已支持自动优先匹配含中文的本机与用户目录字体");
             DockPanel.SetDock(hdr, Dock.Top);
             dock.Children.Add(hdr);
 
-            var searchBox = new TextBox { Height = 34, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 2, 0, 10) };
-            DockPanel.SetDock(searchBox, Dock.Top);
-            dock.Children.Add(searchBox);
+            var filterRow = new Grid { Margin = new Thickness(0, 2, 0, 8) };
+            filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            filterRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var searchBox = new TextBox { Height = 32, VerticalContentAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            Grid.SetColumn(searchBox, 0);
+            filterRow.Children.Add(searchBox);
+
+            bool onlyCjk = true;
+            var filterBtns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var btnCjk = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var tbCjk = new TextBlock { Text = "中文字体", FontSize = 12, FontWeight = FontWeights.SemiBold };
+            btnCjk.Child = tbCjk;
+            var btnAll = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 5), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var tbAll = new TextBlock { Text = "全部本机", FontSize = 12 };
+            btnAll.Child = tbAll;
+            var countTb = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
+            countTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+            filterBtns.Children.Add(btnCjk);
+            filterBtns.Children.Add(btnAll);
+            filterBtns.Children.Add(countTb);
+            Grid.SetColumn(filterBtns, 1);
+            filterRow.Children.Add(filterBtns);
+
+            DockPanel.SetDock(filterRow, Dock.Top);
+            dock.Children.Add(filterRow);
+
+            Action syncFilterStyle = () =>
+            {
+                btnCjk.SetResourceReference(Border.BackgroundProperty, onlyCjk ? "AccentSoftBrush" : "CardBrush");
+                btnCjk.SetResourceReference(Border.BorderBrushProperty, onlyCjk ? "AccentBrush" : "LineBrush");
+                tbCjk.SetResourceReference(TextBlock.ForegroundProperty, onlyCjk ? "AccentBrush" : "MutedBrush");
+                tbCjk.FontWeight = onlyCjk ? FontWeights.SemiBold : FontWeights.Normal;
+
+                btnAll.SetResourceReference(Border.BackgroundProperty, !onlyCjk ? "AccentSoftBrush" : "CardBrush");
+                btnAll.SetResourceReference(Border.BorderBrushProperty, !onlyCjk ? "AccentBrush" : "LineBrush");
+                tbAll.SetResourceReference(TextBlock.ForegroundProperty, !onlyCjk ? "AccentBrush" : "MutedBrush");
+                tbAll.FontWeight = !onlyCjk ? FontWeights.SemiBold : FontWeights.Normal;
+            };
+            syncFilterStyle();
 
             var listBorder = new Border { CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1), Padding = new Thickness(4) };
             listBorder.SetResourceReference(Border.BackgroundProperty, "CardBrush");
@@ -664,17 +718,19 @@ namespace SnowLyricsApp
             dock.Children.Add(listBorder);
 
             var imported = _host.GetImportedFonts();
+            var zhKey = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
             var sysFonts = Fonts.SystemFontFamilies
                 .Select(f =>
                 {
                     string zh;
-                    var zhKey = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
-                    if (f.FamilyNames.TryGetValue(zhKey, out zh) && !string.IsNullOrEmpty(zh))
-                        return Tuple.Create(zh, f.Source);
-                    return Tuple.Create(f.Source, f.Source);
+                    string disp = (f.FamilyNames.TryGetValue(zhKey, out zh) && !string.IsNullOrEmpty(zh)) ? zh : f.Source;
+                    bool hasCjk = CheckFontSupportsCjk(f);
+                    return Tuple.Create(disp, f.Source, hasCjk);
                 })
-                .Distinct()
-                .OrderBy(x => x.Item1)
+                .GroupBy(x => x.Item2, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .OrderByDescending(x => x.Item3)
+                .ThenBy(x => x.Item1)
                 .ToList();
 
             Action<string> renderList = null;
@@ -684,13 +740,16 @@ namespace SnowLyricsApp
                 string q = (kw ?? "").Trim();
                 string curFontFile = _host.Config.CustomFontFile ?? "";
                 string curFontFam = _host.Config.FontFamily ?? "";
+                int totalMatched = 0;
+
                 foreach (var imp in imported)
                 {
                     if (!string.IsNullOrEmpty(q) && imp.Item1.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    totalMatched++;
                     string disp = imp.Item1;
                     string file = imp.Item2;
                     bool isSel = !string.IsNullOrEmpty(curFontFile) && string.Equals(curFontFile, file, StringComparison.OrdinalIgnoreCase);
-                    var row = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand };
+                    var row = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 7, 10, 7), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand };
                     row.SetResourceReference(Border.BackgroundProperty, isSel ? "AccentSoftBrush" : "PaperBrush");
                     if (!isSel) row.Background = Brushes.Transparent;
                     var tb = new TextBlock { Text = (isSel ? "✓ [外部字体] " : "[外部字体] ") + disp, FontSize = 13, FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Medium };
@@ -712,34 +771,97 @@ namespace SnowLyricsApp
                 int shown = 0;
                 foreach (var sf in sysFonts)
                 {
-                    if (!string.IsNullOrEmpty(q)
+                    if (onlyCjk && string.IsNullOrEmpty(q) && !sf.Item3) continue;
+                    if (onlyCjk && !string.IsNullOrEmpty(q) && !sf.Item3)
+                    {
+                        if (sf.Item1.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
+                            && sf.Item2.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                    }
+                    else if (!string.IsNullOrEmpty(q)
                         && sf.Item1.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0
                         && sf.Item2.IndexOf(q, StringComparison.OrdinalIgnoreCase) < 0) continue;
-                    if (++shown > 140) break;
+
+                    totalMatched++;
+                    if (++shown > 140) continue;
+
                     string label = sf.Item1;
                     string src = sf.Item2;
+                    bool hasCjk = sf.Item3;
                     bool isSel = string.IsNullOrEmpty(curFontFile)
                         && (string.Equals(curFontFam, src, StringComparison.OrdinalIgnoreCase)
                             || string.Equals(curFontFam, label, StringComparison.OrdinalIgnoreCase));
+
                     var row = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 6, 10, 6), Margin = new Thickness(0, 1, 0, 1), Cursor = Cursors.Hand };
                     if (isSel) row.SetResourceReference(Border.BackgroundProperty, "AccentSoftBrush");
                     else row.Background = Brushes.Transparent;
-                    var tb = new TextBlock { Text = isSel ? ("✓ " + label) : label, FontSize = 13, FontFamily = new MediaFontFamily(src), FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal };
+
+                    var rowGrid = new Grid();
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var tb = new TextBlock
+                    {
+                        Text = isSel ? ("✓ " + label) : label,
+                        FontSize = 13,
+                        FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal,
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        MaxWidth = 240,
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
                     tb.SetResourceReference(TextBlock.ForegroundProperty, isSel ? "AccentBrush" : "InkBrush");
-                    row.Child = tb;
+                    leftPanel.Children.Add(tb);
+
+                    if (!hasCjk)
+                    {
+                        var tagTb = new TextBlock
+                        {
+                            Text = " [仅拉丁]",
+                            FontSize = 11,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(4, 0, 0, 0)
+                        };
+                        tagTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
+                        leftPanel.Children.Add(tagTb);
+                    }
+                    Grid.SetColumn(leftPanel, 0);
+                    rowGrid.Children.Add(leftPanel);
+
+                    var sampleTb = new TextBlock
+                    {
+                        Text = hasCjk ? "风轻扬夏未央 · Melody" : "Melody · 123 (无中文)",
+                        FontSize = 13.5,
+                        FontFamily = new MediaFontFamily(src),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        HorizontalAlignment = HorizontalAlignment.Right,
+                        Margin = new Thickness(10, 0, 0, 0)
+                    };
+                    sampleTb.SetResourceReference(TextBlock.ForegroundProperty, hasCjk ? (isSel ? "AccentBrush" : "InkBrush") : "MutedBrush");
+                    Grid.SetColumn(sampleTb, 1);
+                    rowGrid.Children.Add(sampleTb);
+
+                    row.Child = rowGrid;
                     row.MouseEnter += (s, e) => { if (!isSel) row.SetResourceReference(Border.BackgroundProperty, "Paper2Brush"); };
                     row.MouseLeave += (s, e) => { if (!isSel) row.Background = Brushes.Transparent; };
                     row.MouseLeftButtonDown += (s, e) =>
                     {
                         _host.Config.CustomFontFile = "";
                         _host.Config.FontFamily = src;
-                        _host.ApplyAndSaveFromSettings("已切换字体：" + label);
+                        string note = hasCjk
+                            ? ("已切换字体：" + label)
+                            : ("已切换纯英文字体：" + label + "（中文将回退系统默认）");
+                        _host.ApplyAndSaveFromSettings(note);
                         SyncFromHost();
                         renderList(searchBox.Text);
                     };
                     listStack.Children.Add(row);
                 }
+
+                countTb.Text = totalMatched + " 项";
             };
+
+            btnCjk.MouseLeftButtonDown += (s, e) => { onlyCjk = true; syncFilterStyle(); renderList(searchBox.Text); };
+            btnAll.MouseLeftButtonDown += (s, e) => { onlyCjk = false; syncFilterStyle(); renderList(searchBox.Text); };
 
             var filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             filterTimer.Tick += (ts, te) =>

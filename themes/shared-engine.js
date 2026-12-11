@@ -36,6 +36,8 @@
   let currentAnim = "risefade";
   let motionSpeedMul = 1.0;
   let lastCustomFontFile = "";
+  let lastUserFontFile = "";
+  let preSongState = false;
   let gradStartHex = "#F2F8FF";
   let gradEndHex = "#F2F8FF";
   let useGrad = false;
@@ -530,6 +532,13 @@
       if ('inInterlude' in s) {
         updateInterludeVisual(!!s.inInterlude, Number(s.interludeRemain) || 0);
       }
+      if ('preSong' in s) {
+        const nextPre = !!s.preSong;
+        if (nextPre !== preSongState) {
+          preSongState = nextPre;
+          document.body.classList.toggle('pre-song', preSongState);
+        }
+      }
 
       if (currentAnim === 'still') {
         targetAudio = 0;
@@ -570,6 +579,7 @@
     setRootVar('--line-gap-scale', String(Math.max(0.60, Math.min(1.60, Number(s.lineGapScale) || 1.0))));
 
     const cf = s.customFontFile || "";
+    const uf = (!cf && s.userFontFile) ? s.userFontFile : "";
     if (cf !== lastCustomFontFile) {
       lastCustomFontFile = cf;
       let fontTag = document.getElementById('user-custom-font');
@@ -582,7 +592,22 @@
         ? `@font-face { font-family: "SnowImportedFont"; src: url("https://snowlyrics.local/fonts/${encodeURIComponent(cf)}"); font-display: swap; }`
         : "";
     }
-    const activeFontStack = cf ? `"SnowImportedFont", ${resolveFontStack(s.fontFamily)}` : resolveFontStack(s.fontFamily);
+    if (uf !== lastUserFontFile) {
+      lastUserFontFile = uf;
+      let uTag = document.getElementById('user-local-font');
+      if (!uTag) {
+        uTag = document.createElement('style');
+        uTag.id = 'user-local-font';
+        document.head.appendChild(uTag);
+      }
+      uTag.textContent = uf
+        ? `@font-face { font-family: "SnowUserLocalFont"; src: url("https://snowuserfonts.local/${uf.split('/').map(encodeURIComponent).join('/')}"); font-display: swap; }`
+        : "";
+    }
+    const baseFontStack = resolveFontStack(s.fontFamily);
+    const activeFontStack = cf
+      ? `"SnowImportedFont", ${baseFontStack}`
+      : (uf ? `"SnowUserLocalFont", ${baseFontStack}` : baseFontStack);
     setRootVar('--font-family', activeFontStack);
     setRootVar('--font-weight', String(s.fontWeight || 500));
     setRootVar('--letter-spacing', (s.letterSpacing ?? 1.0) + 'px');
@@ -594,6 +619,7 @@
     setRootVar('--motion-speed', String(motionSpeedMul));
 
     const unsungAlpha = Math.max(0.12, Math.min(0.95, s.unsungOpacity ?? 0.54));
+    const isLightAdapt = ((s.backdropAdapt || 'off').toLowerCase() !== 'off') && ((s.backdropTone || 'dark').toLowerCase() === 'light');
     useGrad = !!(s.useCustomColors && s.useGradient && s.customOn && s.customOnEnd);
     gradStartHex = s.customOn || '#F2F8FF';
     gradEndHex = useGrad ? s.customOnEnd : gradStartHex;
@@ -609,12 +635,22 @@
     } else {
       removeRootVar('--lyric-on');
       removeRootVar('--lyric-on-end');
-      if (Math.abs(unsungAlpha - 0.54) > 0.02) {
+      if (isLightAdapt) {
+        // Pure soft mist-white on bright daylight skies avoids muddy grey cast
+        const lightAlpha = Math.max(0.56, Math.min(0.86, unsungAlpha * 0.90));
+        setRootVar('--lyric-off', `rgba(255, 255, 255, ${lightAlpha.toFixed(2)})`);
+      } else if (Math.abs(unsungAlpha - 0.54) > 0.02) {
         setRootVar('--lyric-off', `rgba(${baseSkinOffRgb[0]}, ${baseSkinOffRgb[1]}, ${baseSkinOffRgb[2]}, ${unsungAlpha.toFixed(2)})`);
       } else {
         removeRootVar('--lyric-off');
       }
       removeRootVar('--glow-color');
+    }
+
+    const nextPreSong = !!s.preSong;
+    if (nextPreSong !== preSongState) {
+      preSongState = nextPreSong;
+      document.body.classList.toggle('pre-song', preSongState);
     }
 
     const nextPlaying = s.isPlaying !== false;

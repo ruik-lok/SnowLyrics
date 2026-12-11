@@ -1987,6 +1987,7 @@ namespace SnowLyricsApp
         private bool _lastFullLocked = false;
         private bool _lastFullFaded = false;
         private bool _lastFullInterlude = false;
+        private bool _lastFullPreSong = false;
         private string _lastFullLineText = null;
         private double _dpiScale = 1.0;
         private double _targetDipHeight = 128.0;
@@ -2011,6 +2012,7 @@ namespace SnowLyricsApp
         private string _curNextText = "拖动可调位置 · 滚轮调字号 · Ctrl+Alt+K 锁定/解锁";
         private bool _curInInterlude = false;
         private double _curInterludeRemain = 0.0;
+        private bool _curPreSong = false;
         private bool _waitingForAudioOnset = false;
         private DateTime _audioOnsetWaitStart = DateTime.MinValue;
         private int _lyricsVersion = 0;
@@ -2793,6 +2795,18 @@ namespace SnowLyricsApp
                 _webCore.Settings.IsStatusBarEnabled = false;
                 _webCore.SetVirtualHostNameToFolderMapping(
                     "snowlyrics.local", _themesDir, CoreWebView2HostResourceAccessKind.Allow);
+                try
+                {
+                    string userFontsDir = IOPath.Combine(
+                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                        "Microsoft", "Windows", "Fonts");
+                    if (Directory.Exists(userFontsDir))
+                    {
+                        _webCore.SetVirtualHostNameToFolderMapping(
+                            "snowuserfonts.local", userFontsDir, CoreWebView2HostResourceAccessKind.Allow);
+                    }
+                }
+                catch { }
 
                 _webCore.WebMessageReceived += OnWebMessageReceived;
                 _webCore.ProcessFailed += OnWebProcessFailed;
@@ -3159,6 +3173,7 @@ namespace SnowLyricsApp
                     || _cfg.Locked != _lastFullLocked
                     || _isAutoFaded != _lastFullFaded
                     || _curInInterlude != _lastFullInterlude
+                    || _curPreSong != _lastFullPreSong
                     || !string.Equals(_curLineText, _lastFullLineText, StringComparison.Ordinal);
 
                 if (!needFull)
@@ -3179,6 +3194,8 @@ namespace SnowLyricsApp
                     _fastPushSb.Append(_curInInterlude ? "true" : "false");
                     _fastPushSb.Append(",\"interludeRemain\":");
                     _fastPushSb.Append(Math.Round(_curInterludeRemain, 2).ToString(CultureInfo.InvariantCulture));
+                    _fastPushSb.Append(",\"preSong\":");
+                    _fastPushSb.Append(_curPreSong ? "true" : "false");
                     _fastPushSb.Append("}");
                     _webCore.PostWebMessageAsJson(_fastPushSb.ToString());
                     return;
@@ -3191,7 +3208,13 @@ namespace SnowLyricsApp
                 _lastFullLocked = _cfg.Locked;
                 _lastFullFaded = _isAutoFaded;
                 _lastFullInterlude = _curInInterlude;
+                _lastFullPreSong = _curPreSong;
                 _lastFullLineText = _curLineText;
+
+                int effWeight = _cfg.FontWeight > 0 ? _cfg.FontWeight : 500;
+                string userFontFile = string.IsNullOrEmpty(_cfg.CustomFontFile)
+                    ? ResolveUserFontFile(_cfg.FontFamily, effWeight)
+                    : "";
 
                 var payload = new Dictionary<string, object>
                 {
@@ -3209,6 +3232,7 @@ namespace SnowLyricsApp
                     { "audioLevel", _cfg.EnableAudioReactive ? Math.Round(_smoothedAudioLevel, 3) : 0.0 },
                     { "inInterlude", _curInInterlude },
                     { "interludeRemain", Math.Round(_curInterludeRemain, 2) },
+                    { "preSong", _curPreSong },
                     { "offsetSec", Math.Round(_timeOffset, 2) },
                     { "timeText", GetCurrentTimeDisplay() },
                     { "isPlaying", _isPlaying },
@@ -3218,7 +3242,7 @@ namespace SnowLyricsApp
                     { "subFontScale", Math.Round(Math.Max(0.35, Math.Min(0.70, _cfg.SubFontScale > 0.25 ? _cfg.SubFontScale : 0.48)), 2) },
                     { "lineGapScale", Math.Round(Math.Max(0.60, Math.Min(1.60, _cfg.LineGapScale > 0.30 ? _cfg.LineGapScale : 1.0)), 2) },
                     { "fontFamily", ResolveWebFontFamily(_cfg.FontFamily) },
-                    { "fontWeight", _cfg.FontWeight > 0 ? _cfg.FontWeight : 500 },
+                    { "fontWeight", effWeight },
                     { "letterSpacing", _cfg.LetterSpacing },
                     { "animStyle", _cfg.AnimStyle ?? "RiseFade" },
                     { "motionSpeed", _cfg.MotionSpeed ?? "Normal" },
@@ -3235,6 +3259,7 @@ namespace SnowLyricsApp
                     { "customGlow", _cfg.CustomGlowColor ?? "#6EA8FF" },
                     { "unsungOpacity", _cfg.UnsungOpacity > 0.05 ? _cfg.UnsungOpacity : 0.54 },
                     { "customFontFile", _cfg.CustomFontFile ?? "" },
+                    { "userFontFile", userFontFile },
                     { "glowScale", _cfg.GlowScale },
                     { "opacity", _cfg.Opacity },
                     { "autoFaded", _isAutoFaded },
@@ -3408,6 +3433,7 @@ namespace SnowLyricsApp
             {
                 string rawUrl = (m.Groups[2].Value ?? "").Trim();
                 bool safeLocal = rawUrl.StartsWith("https://snowlyrics.local/", StringComparison.OrdinalIgnoreCase)
+                    || rawUrl.StartsWith("https://snowuserfonts.local/", StringComparison.OrdinalIgnoreCase)
                     || rawUrl.StartsWith("fonts/", StringComparison.OrdinalIgnoreCase)
                     || rawUrl.StartsWith("./", StringComparison.OrdinalIgnoreCase)
                     || rawUrl.StartsWith("../", StringComparison.OrdinalIgnoreCase);
@@ -4445,6 +4471,24 @@ namespace SnowLyricsApp
         }
 
         private static readonly Dictionary<string, string> _webFontAliasCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private static readonly Dictionary<string, string> _userFontFileCache = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        private static MediaFontFamily FindMatchingSystemFont(string family)
+        {
+            string raw = (family ?? "").Trim();
+            if (string.IsNullOrEmpty(raw)) return null;
+            foreach (var sf in Fonts.SystemFontFamilies)
+            {
+                if (string.Equals(sf.Source, raw, StringComparison.OrdinalIgnoreCase))
+                    return sf;
+                foreach (var val in sf.FamilyNames.Values)
+                {
+                    if (string.Equals(val, raw, StringComparison.OrdinalIgnoreCase))
+                        return sf;
+                }
+            }
+            return null;
+        }
 
         private static string ResolveWebFontFamily(string family)
         {
@@ -4463,24 +4507,82 @@ namespace SnowLyricsApp
             string resolved = raw;
             try
             {
-                var zhKey = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
-                foreach (var sf in Fonts.SystemFontFamilies)
+                var sf = FindMatchingSystemFont(raw);
+                if (sf != null)
                 {
-                    if (string.Equals(sf.Source, raw, StringComparison.OrdinalIgnoreCase))
+                    var names = new List<string>();
+                    var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    Action<string> addName = n =>
                     {
-                        string zh;
-                        if (sf.FamilyNames.TryGetValue(zhKey, out zh) && !string.IsNullOrWhiteSpace(zh)
-                            && !string.Equals(zh, raw, StringComparison.OrdinalIgnoreCase))
-                        {
-                            resolved = raw + ", " + zh;
-                        }
-                        break;
-                    }
+                        if (!string.IsNullOrWhiteSpace(n) && seen.Add(n.Trim()))
+                            names.Add(n.Trim());
+                    };
+                    addName(raw);
+                    addName(sf.Source);
+                    var zhCn = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
+                    var enUs = System.Windows.Markup.XmlLanguage.GetLanguage("en-us");
+                    var zhTw = System.Windows.Markup.XmlLanguage.GetLanguage("zh-tw");
+                    string locName;
+                    if (sf.FamilyNames.TryGetValue(zhCn, out locName)) addName(locName);
+                    if (sf.FamilyNames.TryGetValue(enUs, out locName)) addName(locName);
+                    if (sf.FamilyNames.TryGetValue(zhTw, out locName)) addName(locName);
+                    foreach (var v in sf.FamilyNames.Values) addName(v);
+                    if (names.Count > 0) resolved = string.Join(", ", names);
                 }
             }
             catch { }
             _webFontAliasCache[raw] = resolved;
             return resolved;
+        }
+
+        private static string ResolveUserFontFile(string family, int desiredWeight)
+        {
+            string raw = (family ?? "").Trim();
+            if (string.IsNullOrEmpty(raw)) return "";
+            string key = raw + "|" + desiredWeight;
+            string cached;
+            if (_userFontFileCache.TryGetValue(key, out cached)) return cached;
+
+            string result = "";
+            try
+            {
+                string userFontsDir = IOPath.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    "Microsoft", "Windows", "Fonts");
+                if (Directory.Exists(userFontsDir))
+                {
+                    if (!userFontsDir.EndsWith(IOPath.DirectorySeparatorChar.ToString()))
+                        userFontsDir += IOPath.DirectorySeparatorChar;
+
+                    var sf = FindMatchingSystemFont(raw);
+                    if (sf != null)
+                    {
+                        int bestDiff = int.MaxValue;
+                        foreach (var tf in sf.GetTypefaces())
+                        {
+                            GlyphTypeface gtf;
+                            if (!tf.TryGetGlyphTypeface(out gtf) || gtf.FontUri == null || !gtf.FontUri.IsFile) continue;
+                            string localPath = gtf.FontUri.LocalPath;
+                            if (string.IsNullOrEmpty(localPath)) continue;
+                            if (!localPath.StartsWith(userFontsDir, StringComparison.OrdinalIgnoreCase)) continue;
+                            string ext = (IOPath.GetExtension(localPath) ?? "").ToLowerInvariant();
+                            if (ext != ".ttf" && ext != ".otf" && ext != ".woff2") continue;
+
+                            int stylePenalty = tf.Style == FontStyles.Normal ? 0 : 1000;
+                            int diff = Math.Abs(tf.Weight.ToOpenTypeWeight() - desiredWeight) + stylePenalty;
+                            if (diff < bestDiff)
+                            {
+                                bestDiff = diff;
+                                result = localPath.Substring(userFontsDir.Length).Replace('\\', '/');
+                            }
+                        }
+                    }
+                }
+            }
+            catch { result = ""; }
+
+            _userFontFileCache[key] = result;
+            return result;
         }
 
         public void ApplyAndSaveFromSettings(string toast)
@@ -6172,6 +6274,7 @@ namespace SnowLyricsApp
                 _currentRomaji = "";
                 _curInInterlude = false;
                 _curInterludeRemain = 0.0;
+                _curPreSong = false;
                 if (!_webReady)
                 {
                     _interludePanel.Visibility = Visibility.Collapsed;
@@ -6209,6 +6312,7 @@ namespace SnowLyricsApp
 
             _curInInterlude = inInterlude;
             _curInterludeRemain = inInterlude ? Math.Max(0.0, remainToNext) : 0.0;
+            _curPreSong = (idx < 0);
             if (!_webReady)
             {
                 if (inInterlude)

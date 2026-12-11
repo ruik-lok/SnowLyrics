@@ -104,6 +104,19 @@ body.paused .current-wrap {
   opacity: 0.56;
   transform: scale(0.985);
 }
+body.paused .current-reflect {
+  opacity: 0.34 !important;
+}
+body.paused .current-shadow {
+  opacity: 0.48;
+}
+body.pre-song .current-wrap {
+  opacity: 0.72;
+  transform: scale(0.975);
+}
+body.pre-song .current-reflect {
+  opacity: 0.38 !important;
+}
 body.paused .next,
 body.paused .prev,
 body.paused .trans,
@@ -528,13 +541,14 @@ body[data-shadow="none"] .kword {
   --w-bloom: 0;
   color: var(--lyric-off);
   background: none;
-  text-shadow: 0 1px 3px rgba(4, 10, 22, 0.80), 0 4px 14px rgba(4, 10, 22, 0.42);
+  text-shadow: 0 1px 2px rgba(4, 10, 22, 0.52), 0 2px 8px rgba(4, 10, 22, 0.24);
   transform: translate3d(var(--w-x, 0px), var(--w-lift), 0) scale(var(--w-scale));
   transform-origin: center 75%;
 }
 .kword.sung {
   color: var(--w-on, var(--lyric-on));
   background: none;
+  text-shadow: 0 1px 3px rgba(4, 10, 22, 0.78), 0 4px 12px rgba(4, 10, 22, 0.38);
 }
 /* 独立预模糊 Bloom 层：音频与长音呼吸仅动画 opacity（纯 GPU 合成零重模糊） */
 .kword::after {
@@ -563,7 +577,7 @@ body[data-shadow="none"] .kword {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  text-shadow: none;
+  text-shadow: 0 1px 2px rgba(4, 10, 22, 0.36);
 }
 .kword.singing::after {
   will-change: opacity;
@@ -623,56 +637,53 @@ body[data-shadow="none"] .kword {
   text-shadow: 0 1px 2px rgba(4, 8, 16, 0.86), 0 2px 6px rgba(4, 8, 16, 0.48);
 }
 
-/* Folia 间奏呼吸声波胶囊 (纯 GPU 合成 transform 零重排) */
+/* Apple Music 风格无底悬浮呼吸光点（告别突兀深灰药丸） */
 .interlude {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  margin: 4px 0 8px;
-  padding: 5px 14px;
-  border-radius: 999px;
-  background: rgba(15, 24, 42, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  backdrop-filter: blur(8px);
-  transition: opacity 0.35s ease;
+  gap: 8px;
+  margin: 2px 0 8px;
+  padding: 2px 6px;
+  background: transparent;
+  border: none;
+  transition: opacity 0.35s ease, transform 0.35s ease;
 }
 .interlude span {
-  width: 4px;
-  height: 14px;
-  border-radius: 99px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
   transform-origin: center;
   background: var(--lyric-on);
-  box-shadow: 0 0 10px var(--glow-color);
-  animation: eqPulse calc(1.25s * var(--motion-speed)) cubic-bezier(0.45, 0, 0.55, 1) infinite;
+  box-shadow: 0 1px 4px rgba(4, 12, 28, 0.42), 0 0 10px var(--glow-color);
+  animation: eqPulse calc(1.35s * var(--motion-speed)) cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
-.interlude span:nth-child(2) { animation-delay: calc(0.2s * var(--motion-speed)); }
-.interlude span:nth-child(3) { animation-delay: calc(0.4s * var(--motion-speed)); }
+.interlude span:nth-child(2) { animation-delay: calc(0.22s * var(--motion-speed)); }
+.interlude span:nth-child(3) { animation-delay: calc(0.44s * var(--motion-speed)); }
 .interlude.countdown {
-  gap: 9px;
-  padding: 6px 16px;
+  gap: 10px;
+  padding: 2px 6px;
 }
 .interlude.countdown span {
-  width: 8px;
-  height: 8px;
+  width: 8.5px;
+  height: 8.5px;
   border-radius: 50%;
   animation: none;
-  opacity: 0.26;
-  transform: scale(0.82);
+  opacity: 0.32;
+  transform: scale(0.84);
   transition: opacity 0.22s ease, transform 0.28s cubic-bezier(0.22, 1.35, 0.36, 1), box-shadow 0.22s ease;
 }
 .interlude.countdown span.lit {
   opacity: 1;
-  transform: scale(1.18);
+  transform: scale(1.22);
   background: #FFFFFF;
-  box-shadow: 0 0 10px var(--lyric-on), 0 0 20px var(--glow-color);
+  box-shadow: 0 1px 5px rgba(4, 12, 28, 0.48), 0 0 12px var(--lyric-on), 0 0 22px var(--glow-color);
 }
 .interlude.countdown.ready {
-  border-color: rgba(255, 255, 255, 0.38);
-  box-shadow: 0 0 18px rgba(122, 235, 255, 0.24);
+  transform: scale(1.06);
 }
 @keyframes eqPulse {
-  0%, 100% { opacity: 0.36; transform: scaleY(0.55); }
-  50%      { opacity: 1;    transform: scaleY(1.28); }
+  0%, 100% { opacity: 0.36; transform: scale(0.76); }
+  50%      { opacity: 0.96; transform: scale(1.16); }
 }
 
 .toolbar {
@@ -817,6 +828,11 @@ body[data-backdrop="light"] .next {
 body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .kword {
   -webkit-text-stroke: 0 transparent;
   text-shadow:
+    0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.46),
+    0 2px 7px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.22);
+}
+body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .kword.sung {
+  text-shadow:
     0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.72),
     0 3px 12px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.40);
 }
@@ -825,7 +841,7 @@ body[data-backdrop="light"] .current.word-mode.static-word .kword {
 }
 body[data-backdrop="light"]:not([data-shadow="none"]):not([data-shadow="outline"]) .kword.singing {
   -webkit-text-stroke: 0 transparent;
-  text-shadow: none;
+  text-shadow: 0 1px 2px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.34);
 }
 
 /* 3D 空间透视微调时的精准对齐参考线 */
