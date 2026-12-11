@@ -10,6 +10,15 @@
 
 ---
 
+## 下载与快速使用
+
+- **GitHub Releases 发布页（推荐）**：https://github.com/ruik-lok/SnowLyrics/releases/latest
+- **绿色便携包直链（`v8.0`）**：https://github.com/ruik-lok/SnowLyrics/releases/download/v8.0/SnowLyrics-v8.0-win64.zip
+
+> 解压至非 `C:` 盘任意目录，直接运行 `SnowLyrics.exe` 即可使用（无需额外安装）。Folia 播放器用户可在 **「设置 → 系统与维护 → Folia 播放器联动」** 一键安装桥接模组，实现打开 Folia 自启、关闭同步退出与进度条快捷按钮。
+
+---
+
 ## 核心特性
 
 - **3D 空间透视与 5 种投影风格**：支持横向偏角、纵向俯仰与平面倾斜整体变换（支持桌面 `Alt + 左键拖拽` 直觉旋转与水平居中磁吸），内置 **悬浮投射（Float）/ 立体浮雕（Extrude）/ 斜投长影（Floor）/ 柔光倒影（Mirror）/ 光学色散（Chroma）** 5 种投影风格，可配合深度滑块与对齐参考线微调。
@@ -18,6 +27,8 @@
 - **多源抓词、导出与细粒度排版**：支持 Folia 本地直连、酷狗逐字 KRC、QQ 音乐、网易云、LRCLIB 多源检索绑定，外文自动跨源补全双语与罗马音，支持一键导出当前双语 `.lrc`，并提供副行字号比例、行间距与设置预览「暗夜 / 晴空」双底板切换。
 - **模块化设置中心与悬浮播控**：6 大 `partial class` 模块化纯矢量高 DPI 设置中心（0 位图模糊），搭配 11 套精选 `.snowtheme` 主题预设；桌面悬停胶囊支持 **⏮ / ▶⏸ / ⏭** 迷你播控、投影快切、壁纸适配快切及单曲专属时间偏移自动记忆。
 - **自定义全局热键与防遮挡**：支持 5 组全局快捷键可视化录制与实时冲突状态检测，配合鼠标点击穿透锁定、滚轮调字号、全屏游戏/视频自动避让、防 `Win+D` 最小化与多屏 DPI 动态自适应。
+- **Folia 播放器原生联动**：提供 Folium 2 桥接模组（`folia-mod/snowlyrics-bridge`）实现打开 Folia 自动静默启动、关闭同步退出与进度条按钮控制，并支持自动直连 Folia `Stage API` WebSocket 获取毫秒级时钟、`clipStartMs` 试听偏移与高清封面取色。
+- **本机字库中文检测与直连**：系统字库选择器支持真实汉字字形检测、常用精选中文置顶、实时样句预览、静态秒开缓存，以及 `%LOCALAPPDATA%\Microsoft\Windows\Fonts` 用户字体只读 `@font-face` 直连渲染。
 
 ---
 
@@ -46,6 +57,15 @@ Set-ExecutionPolicy -Scope Process Bypass
 ```
 
 编译成功后将在根目录生成 `SnowLyrics.exe`。
+
+### 一键打包绿色发布包
+
+```powershell
+Set-ExecutionPolicy -Scope Process Bypass
+.\pack-release.ps1
+```
+
+将在 `dist/` 目录生成包含完整运行库、皮肤、内置预设与 Folia 联动模组的 `SnowLyrics-v8.0-win64.zip`。
 
 ### 关于自定义字体
 - 为控制仓库体积，`.gitignore` 已忽略 `themes/fonts/*.ttf` 与 `themes/fonts/*.otf`。
