@@ -78,9 +78,9 @@ $manifestObj = [ordered]@{
     downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
     releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
     changelog   = @(
-        '手动搜词升级为酷狗/QQ/网易/LRCLIB 四源并行检索，支持内联预览歌词与托盘一键直达',
-        '新增应用内检查更新与 SHA256 校验一键热替换升级',
-        '修复设置中心右上角长歌词源徽章裁切问题，打包脚本自动同步版本号与更新清单'
+        '新增竖排诗词模式（writing-mode: vertical-rl）与纵向卡拉 OK 扫光，搭配青绿竖排诗词精品预设',
+        '新增动态迷你专辑封面与旋转黑胶唱片角标（支持 Stage API 与 SMTC 双通道实时封面）',
+        '新增 24 柱极简流光频谱细条及黑胶频谱流光预设，扩充至 10 套场景预设'
     )
 }
 $manifestJson = $manifestObj | ConvertTo-Json -Depth 4

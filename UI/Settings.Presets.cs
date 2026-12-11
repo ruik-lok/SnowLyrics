@@ -61,8 +61,18 @@ namespace SnowLyricsApp
                 "暖调室内",
                 "Folia 绘光微弧滑入 · 暖金香槟高光 · 浮光微尘",
                 "PalWarmOn", "PalSunsetGlow", "warm", 0));
+            recGrid.Children.Add(MakeRecommendedPresetCard(
+                "青绿竖排诗词",
+                "古风/竖排",
+                "竖排诗词卷轴 · 朱雀仿宋 + 旋转黑胶 + 樱花落瓣",
+                "PalMintOn", "PalForestEnd", "vertical", 0));
+            recGrid.Children.Add(MakeRecommendedPresetCard(
+                "黑胶频谱流光",
+                "黑胶/频谱",
+                "旋转黑胶角标 + 24 柱流光频谱条 · 专辑封面取色融合",
+                "PalAuroraOn", "PalAuroraEnd", "vinyl", -6));
             cardRecBody.Children.Add(recGrid);
-            panel.Children.Add(MakeSectionCard("精选推荐预设", "8 套不同壁纸调校的场景方案，含微缩壁纸融合预览", cardRecBody, null, true, true, "presets"));
+            panel.Children.Add(MakeSectionCard("精选推荐预设", "10 套不同壁纸调校的场景方案，含微缩壁纸融合预览", cardRecBody, null, true, true, "presets"));
 
             // ==================== Card 2: All Local Presets & Backup ====================
             var cardLocalBody = new StackPanel();
@@ -239,6 +249,88 @@ namespace SnowLyricsApp
                 };
                 beam.SetResourceReference(ShapePath.FillProperty, "ScWarmBeamBrush");
                 canvasGrid.Children.Add(beam);
+            }
+            else if (sceneKind == "vertical")
+            {
+                canvasGrid.Background = MakeResLinearGradient("ScForestBg1", "ScForestBg2", 55);
+                var hills = new ShapePath
+                {
+                    Data = Geometry.Parse("M0,68 L0,48 Q60,30 130,44 T260,36 L260,68 Z"),
+                    Stretch = Stretch.Fill,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Height = 30
+                };
+                hills.SetResourceReference(ShapePath.FillProperty, "ScForestLeafBrush");
+                canvasGrid.Children.Add(hills);
+
+                var vertRow = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Center
+                };
+                var colNext = new TextBlock
+                {
+                    Text = "天\n青\n色\n等\n烟",
+                    FontSize = 8.5,
+                    LineHeight = 9.5,
+                    Margin = new Thickness(0, 4, 8, 0),
+                    Opacity = 0.78
+                };
+                colNext.SetResourceReference(TextBlock.ForegroundProperty, "OnAccentBrush");
+                var colMain = new TextBlock
+                {
+                    Text = "月\n色\n入\n窗\n来",
+                    FontSize = 10.5,
+                    FontWeight = FontWeights.Bold,
+                    LineHeight = 11.5,
+                    Foreground = MakeResLinearGradient(c1Key, c2Key, 90)
+                };
+                vertRow.Children.Add(colNext);
+                vertRow.Children.Add(colMain);
+                canvasGrid.Children.Add(vertRow);
+                frame.Child = canvasGrid;
+                return frame;
+            }
+            else if (sceneKind == "vinyl")
+            {
+                canvasGrid.Background = MakeResLinearGradient("ScAuroraBg1", "ScAuroraBg2", 45);
+                var bars = new StackPanel
+                {
+                    Orientation = Orientation.Horizontal,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(0, 0, 0, 5)
+                };
+                int[] hs = new[] { 4, 7, 11, 14, 10, 15, 9, 12, 6, 4 };
+                for (int bi = 0; bi < hs.Length; bi++)
+                {
+                    var bar = new Border
+                    {
+                        Width = 3,
+                        Height = hs[bi],
+                        CornerRadius = new CornerRadius(1.5),
+                        Margin = new Thickness(1.5, 0, 1.5, 0),
+                        VerticalAlignment = VerticalAlignment.Bottom,
+                        Background = MakeResLinearGradient(c1Key, c2Key, 90)
+                    };
+                    bars.Children.Add(bar);
+                }
+                canvasGrid.Children.Add(bars);
+
+                var disc = new Border
+                {
+                    Width = 18,
+                    Height = 18,
+                    CornerRadius = new CornerRadius(9),
+                    BorderThickness = new Thickness(1.5),
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    VerticalAlignment = VerticalAlignment.Top,
+                    Margin = new Thickness(14, 12, 0, 0)
+                };
+                disc.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+                disc.SetResourceReference(Border.BorderBrushProperty, "AccentBrush");
+                canvasGrid.Children.Add(disc);
             }
             else
             {

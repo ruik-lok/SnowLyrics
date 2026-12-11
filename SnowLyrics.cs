@@ -1238,7 +1238,10 @@ namespace SnowLyricsApp
         [DataMember] public double LetterSpacing = 1.0;    // 0 - 8 px
         [DataMember] public string AnimStyle = "FoliaSpring"; // FoliaSpring | CinemaFocus | CascadeWave | RiseFade | MaskedRise | BlurFocus | SlideSilk | Still
         [DataMember] public string MotionSpeed = "Normal"; // Slow | Normal | Snappy
-        [DataMember] public string LyricLayout = "Dual";   // Single | Dual | Triple
+        [DataMember] public string LyricLayout = "Dual";   // Single | Dual | Triple | Vertical
+        [DataMember] public bool ShowCoverArt = false;
+        [DataMember] public string CoverStyle = "Vinyl";   // Rounded | Vinyl
+        [DataMember] public bool EnableSpectrumBar = false;
         [DataMember] public string TextAlign = "Center";   // Left | Center | Right
         [DataMember] public string TextShadowStyle = "Soft"; // Soft | Outline | None
         [DataMember] public bool FilterCredits = true;
@@ -1663,6 +1666,9 @@ namespace SnowLyricsApp
         [DataMember] public double GlowScale = 1.0;
         [DataMember] public double Opacity = 0.95;
         [DataMember] public string LyricLayout = "Dual";
+        [DataMember] public bool? ShowCoverArt;
+        [DataMember] public string CoverStyle = "";
+        [DataMember] public bool? EnableSpectrumBar;
         [DataMember] public bool? ShowMeta;
         [DataMember] public bool ShowPrevLine = false;
         [DataMember] public bool ShowNextLine = true;
@@ -1990,7 +1996,7 @@ namespace SnowLyricsApp
 
     public class SnowLyricsWindow : Window
     {
-        public const string AppVersion = "8.1";
+        public const string AppVersion = "8.2";
         public const string UpdateManifestUrl = "https://xz.saisqi.xyz/version.json";
         public const string DownloadSiteUrl = "https://xz.saisqi.xyz/";
 
@@ -2049,6 +2055,8 @@ namespace SnowLyricsApp
         private string _currentRomaji = "";
         private int _lastPushedWordsLineIdx = -2;
         private int _lastPushedWordsVer = -1;
+        private string _currentCoverDataUri = "";
+        private string _lastPushedCoverUri = null;
         private KugouUiaProbe _uiaProbe;
         private DateTime _lastUiaSyncUtc = DateTime.MinValue;
         private double _lastUiaRawPos = -1.0;
@@ -3182,7 +3190,7 @@ namespace SnowLyricsApp
                 if (_lyrics.Count > 0 && _currentIndex >= 0 && _currentIndex < _lyrics.Count)
                     progress = Math.Max(0.0, Math.Min(1.0, ComputeLineProgress(_lyrics[_currentIndex], _currentIndex, nowSec)));
 
-                if (_cfg.EnableAudioReactive && _isPlaying)
+                if ((_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) && _isPlaying)
                 {
                     float pk = AudioPeakHelper.GetMasterPeak();
                     double raw = pk > 0f ? Math.Min(1.0, pk * 1.45) : 0.0;
@@ -3208,7 +3216,7 @@ namespace SnowLyricsApp
 
                 if (!needFull)
                 {
-                    double audioVal = _cfg.EnableAudioReactive ? Math.Round(_smoothedAudioLevel, 3) : 0.0;
+                    double audioVal = (_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) ? Math.Round(_smoothedAudioLevel, 3) : 0.0;
                     _fastPushSb.Clear();
                     _fastPushSb.Append("{\"fast\":true,\"lineElapsed\":");
                     _fastPushSb.Append(Math.Round(lineElapsed, 3).ToString(CultureInfo.InvariantCulture));
@@ -3259,7 +3267,11 @@ namespace SnowLyricsApp
                     { "enableWordLift", _cfg.EnableWordLift },
                     { "lineElapsed", Math.Round(lineElapsed, 3) },
                     { "progress", progress },
-                    { "audioLevel", _cfg.EnableAudioReactive ? Math.Round(_smoothedAudioLevel, 3) : 0.0 },
+                    { "audioLevel", (_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) ? Math.Round(_smoothedAudioLevel, 3) : 0.0 },
+                    { "enableAudioReactive", _cfg.EnableAudioReactive },
+                    { "enableSpectrumBar", _cfg.EnableSpectrumBar },
+                    { "showCoverArt", _cfg.ShowCoverArt },
+                    { "coverStyle", string.Equals(_cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase) ? "rounded" : "vinyl" },
                     { "inInterlude", _curInInterlude },
                     { "interludeRemain", Math.Round(_curInterludeRemain, 2) },
                     { "preSong", _curPreSong },
@@ -3317,6 +3329,12 @@ namespace SnowLyricsApp
                     { "ambientHalo", _cfg.AmbientHalo },
                     { "show3dGuide", DateTime.UtcNow < _guide3dUntilUtc }
                 };
+                string curCov = _currentCoverDataUri ?? "";
+                if (force || !string.Equals(curCov, _lastPushedCoverUri, StringComparison.Ordinal))
+                {
+                    _lastPushedCoverUri = curCov;
+                    payload["coverUri"] = curCov;
+                }
                 if (force || activeIdx != _lastPushedWordsLineIdx || _lyricsVersion != _lastPushedWordsVer)
                 {
                     _lastPushedWordsLineIdx = activeIdx;
@@ -3495,6 +3513,9 @@ namespace SnowLyricsApp
                 GlowScale = c.GlowScale >= 0 ? c.GlowScale : 1.0,
                 Opacity = c.Opacity > 0.1 ? c.Opacity : 0.95,
                 LyricLayout = string.IsNullOrEmpty(c.LyricLayout) ? "Dual" : c.LyricLayout,
+                ShowCoverArt = c.ShowCoverArt,
+                CoverStyle = string.IsNullOrEmpty(c.CoverStyle) ? "Vinyl" : c.CoverStyle,
+                EnableSpectrumBar = c.EnableSpectrumBar,
                 ShowMeta = c.ShowMeta,
                 ShowPrevLine = c.ShowPrevLine,
                 ShowNextLine = c.ShowNextLine,
@@ -3554,7 +3575,9 @@ namespace SnowLyricsApp
                     { "清墨浅底", Tuple.Create("Off", 1.00) },
                     { "森系暖阳", Tuple.Create("Float", 0.95) },
                     { "落日余晖", Tuple.Create("Floor", 1.05) },
-                    { "赛博霓虹夜", Tuple.Create("Chroma", 1.20) }
+                    { "赛博霓虹夜", Tuple.Create("Chroma", 1.20) },
+                    { "青绿竖排诗词", Tuple.Create("Float", 1.00) },
+                    { "黑胶频谱流光", Tuple.Create("Float", 1.05) }
                 };
                 string[] existing = Directory.GetFiles(PresetsDir, "*.snowtheme");
                 foreach (string f in existing)
@@ -4029,6 +4052,104 @@ namespace SnowLyricsApp
                     };
                     WritePresetToFile(pCyber, pCyberPath);
                 }
+
+                string pVertPath = IOPath.Combine(PresetsDir, "青绿竖排诗词.snowtheme");
+                if (!File.Exists(pVertPath))
+                {
+                    var pVert = new ThemePresetData
+                    {
+                        WebSkinName = "snow-night",
+                        UseCustomColors = true,
+                        UseGradientColor = true,
+                        Theme = "SnowWhite",
+                        CustomOnColor = "#F2FFF8",
+                        CustomOnEndColor = "#8AE8D2",
+                        CustomOffColor = "#8EC8B8",
+                        CustomGlowColor = "#5CD6B8",
+                        UnsungOpacity = 0.70,
+                        FontFamily = "朱雀仿宋",
+                        FontSize = 38.0,
+                        FontWeight = 500,
+                        LetterSpacing = 3.2,
+                        GlowScale = 1.0,
+                        Opacity = 0.98,
+                        TextShadowStyle = "Soft",
+                        TextAlign = "Center",
+                        AnimStyle = "FoliaLumiere",
+                        MotionSpeed = "Normal",
+                        LyricLayout = "Vertical",
+                        ShowMeta = true,
+                        ShowPrevLine = false,
+                        ShowNextLine = true,
+                        ShowTranslation = true,
+                        ShowRomaji = true,
+                        ShowCoverArt = true,
+                        CoverStyle = "Vinyl",
+                        EnableSpectrumBar = false,
+                        KaraokeSweep = true,
+                        EnableWordLift = false,
+                        EnableParticles = true,
+                        ParticleStyle = "Sakura",
+                        EnableAudioReactive = false,
+                        WallpaperAdaptMode = "FullHarmony",
+                        AmbientHalo = false,
+                        Shadow3dStyle = "Float",
+                        Shadow3dDepth = 1.00,
+                        TiltY = -6.0,
+                        TiltX = 2.0,
+                        TiltZ = 0.0
+                    };
+                    WritePresetToFile(pVert, pVertPath);
+                }
+
+                string pVinylPath = IOPath.Combine(PresetsDir, "黑胶频谱流光.snowtheme");
+                if (!File.Exists(pVinylPath))
+                {
+                    var pVinyl = new ThemePresetData
+                    {
+                        WebSkinName = "apple-glass",
+                        UseCustomColors = true,
+                        UseGradientColor = true,
+                        Theme = "Aurora",
+                        CustomOnColor = "#7AEBFF",
+                        CustomOnEndColor = "#B993FF",
+                        CustomOffColor = "#8CB2D4",
+                        CustomGlowColor = "#7E9BFF",
+                        UnsungOpacity = 0.74,
+                        FontFamily = "Noto Serif SC",
+                        FontSize = 40.0,
+                        FontWeight = 500,
+                        LetterSpacing = 1.8,
+                        GlowScale = 1.15,
+                        Opacity = 0.98,
+                        TextShadowStyle = "Soft",
+                        TextAlign = "Center",
+                        AnimStyle = "FoliaMonet",
+                        MotionSpeed = "Normal",
+                        LyricLayout = "Dual",
+                        ShowMeta = true,
+                        ShowPrevLine = false,
+                        ShowNextLine = true,
+                        ShowTranslation = true,
+                        ShowRomaji = true,
+                        ShowCoverArt = true,
+                        CoverStyle = "Vinyl",
+                        EnableSpectrumBar = true,
+                        KaraokeSweep = true,
+                        EnableWordLift = false,
+                        EnableParticles = true,
+                        ParticleStyle = "Snow",
+                        EnableAudioReactive = false,
+                        WallpaperAdaptMode = "AlbumArt",
+                        AmbientHalo = false,
+                        Shadow3dStyle = "Float",
+                        Shadow3dDepth = 1.05,
+                        TiltY = -8.0,
+                        TiltX = 2.0,
+                        TiltZ = -2.0
+                    };
+                    WritePresetToFile(pVinyl, pVinylPath);
+                }
             }
             catch { }
         }
@@ -4106,6 +4227,10 @@ namespace SnowLyricsApp
                 _cfg.GlowScale = p.GlowScale >= 0 ? p.GlowScale : 1.0;
                 _cfg.Opacity = p.Opacity > 0.1 ? p.Opacity : 0.95;
                 _cfg.LyricLayout = string.IsNullOrEmpty(p.LyricLayout) ? "Dual" : p.LyricLayout;
+                if (p.ShowCoverArt.HasValue) _cfg.ShowCoverArt = p.ShowCoverArt.Value;
+                if (!string.IsNullOrWhiteSpace(p.CoverStyle))
+                    _cfg.CoverStyle = string.Equals(p.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase) ? "Rounded" : "Vinyl";
+                if (p.EnableSpectrumBar.HasValue) _cfg.EnableSpectrumBar = p.EnableSpectrumBar.Value;
                 _cfg.ShowMeta = p.ShowMeta.HasValue ? p.ShowMeta.Value : true;
                 _cfg.ShowPrevLine = p.ShowPrevLine;
                 _cfg.ShowNextLine = p.ShowNextLine;
@@ -7090,17 +7215,52 @@ namespace SnowLyricsApp
             catch { return null; }
         }
 
-        private void ApplyAlbumPalette(string songId, Tuple<string, string, string, string> palette)
+        private static string MakeCoverThumbnailDataUri(byte[] bytes)
         {
-            if (palette == null) return;
+            if (bytes == null || bytes.Length == 0) return "";
+            try
+            {
+                using (var ms = new MemoryStream(bytes))
+                using (var src = System.Drawing.Image.FromStream(ms))
+                using (var dst = new Bitmap(96, 96, System.Drawing.Imaging.PixelFormat.Format24bppRgb))
+                using (var outMs = new MemoryStream())
+                {
+                    int sw = src.Width;
+                    int sh = src.Height;
+                    int side = Math.Min(sw, sh);
+                    if (side <= 0) return "";
+                    int sx = (sw - side) / 2;
+                    int sy = (sh - side) / 2;
+                    using (var g = Graphics.FromImage(dst))
+                    {
+                        g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                        g.SmoothingMode = SmoothingMode.HighQuality;
+                        g.PixelOffsetMode = PixelOffsetMode.HighQuality;
+                        g.DrawImage(src, new System.Drawing.Rectangle(0, 0, 96, 96), sx, sy, side, side, GraphicsUnit.Pixel);
+                    }
+                    dst.Save(outMs, System.Drawing.Imaging.ImageFormat.Jpeg);
+                    return "data:image/jpeg;base64," + Convert.ToBase64String(outMs.ToArray());
+                }
+            }
+            catch { return ""; }
+        }
+
+        private void ApplyAlbumPalette(string songId, Tuple<string, string, string, string> palette, string coverDataUri)
+        {
+            if (palette == null && string.IsNullOrEmpty(coverDataUri)) return;
             Dispatcher.BeginInvoke(new Action(() =>
             {
                 if (!string.Equals(songId, _currentSongId, StringComparison.Ordinal)) return;
-                _albumOnHex = palette.Item1;
-                _albumEndHex = palette.Item2;
-                _albumGlowHex = palette.Item3;
-                _albumParticleRgb = palette.Item4;
-                _albumHasColors = true;
+                if (!string.IsNullOrEmpty(coverDataUri))
+                    _currentCoverDataUri = coverDataUri;
+                if (palette != null)
+                {
+                    _albumOnHex = palette.Item1;
+                    _albumEndHex = palette.Item2;
+                    _albumGlowHex = palette.Item3;
+                    _albumParticleRgb = palette.Item4;
+                    _albumHasColors = true;
+                }
                 _albumSongId = songId;
                 _webFullSyncNeeded = true;
                 PushStateToWebSkin(true);
@@ -7116,8 +7276,8 @@ namespace SnowLyricsApp
             {
                 byte[] bytes = await _foliaStage.FetchCoverBytesAsync(coverUrl);
                 if (bytes == null || bytes.Length == 0) return;
-                var palette = await Task.Run(() => ComputeAlbumPaletteFromBytes(bytes));
-                ApplyAlbumPalette(songId, palette);
+                var result = await Task.Run(() => Tuple.Create(ComputeAlbumPaletteFromBytes(bytes), MakeCoverThumbnailDataUri(bytes)));
+                ApplyAlbumPalette(songId, result.Item1, result.Item2);
             }
             catch { }
         }
@@ -7140,8 +7300,8 @@ namespace SnowLyricsApp
                         reader.ReadBytes(bytes);
                     }
 
-                    Tuple<string, string, string, string> palette = await Task.Run(() => ComputeAlbumPaletteFromBytes(bytes));
-                    ApplyAlbumPalette(songId, palette);
+                    var result = await Task.Run(() => Tuple.Create(ComputeAlbumPaletteFromBytes(bytes), MakeCoverThumbnailDataUri(bytes)));
+                    ApplyAlbumPalette(songId, result.Item1, result.Item2);
                 }
             }
             catch { }
@@ -7234,6 +7394,7 @@ namespace SnowLyricsApp
             _albumHasColors = false;
             _albumSongId = "";
             _stageCoverSongId = "";
+            _currentCoverDataUri = "";
             _albumOnHex = "";
             _albumEndHex = "";
             _albumGlowHex = "";

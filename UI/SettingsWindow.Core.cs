@@ -195,6 +195,9 @@ namespace SnowLyricsApp
         private CheckBox _chkRomaji;
         private CheckBox _chkMeta;
         private CheckBox _chkAutoHide;
+        private CheckBox _chkShowCoverArt;
+        private CheckBox _chkCoverVinyl;
+        private CheckBox _chkSpectrumBar;
 
         private Slider _sldFontSize;
         private Slider _sldSubFontScale;
@@ -1089,6 +1092,9 @@ namespace SnowLyricsApp
             if (_chkRomaji != null) _chkRomaji.IsChecked = cfg.ShowRomaji;
             if (_chkMeta != null) _chkMeta.IsChecked = cfg.ShowMeta;
             if (_chkAutoHide != null) _chkAutoHide.IsChecked = cfg.AutoHideOnPause;
+            if (_chkShowCoverArt != null) _chkShowCoverArt.IsChecked = cfg.ShowCoverArt;
+            if (_chkCoverVinyl != null) _chkCoverVinyl.IsChecked = !string.Equals(cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase);
+            if (_chkSpectrumBar != null) _chkSpectrumBar.IsChecked = cfg.EnableSpectrumBar;
             if (_chkPlayerUiSync != null) _chkPlayerUiSync.IsChecked = cfg.EnablePlayerUiSync;
 
             UpdateSceneVisuals();
@@ -1534,7 +1540,11 @@ namespace SnowLyricsApp
             _sumScene.Text = wallLabel + (has3d ? string.Format(" · 3D ({0:+0;-0;0}°)", (int)Math.Round(cfg.TiltY)) : " · 平面 0°");
 
             string anim = cfg.AnimStyle ?? "FoliaSpring";
-            string layout = cfg.LyricLayout == "Single" ? "单行" : (cfg.LyricLayout == "Triple" ? "三行" : "双行");
+            string layout = cfg.LyricLayout == "Single"
+                ? "单行"
+                : (cfg.LyricLayout == "Triple"
+                    ? "三行"
+                    : (string.Equals(cfg.LyricLayout, "Vertical", StringComparison.OrdinalIgnoreCase) ? "竖排诗词" : "双行"));
             _sumAnimLayout.Text = anim + " · " + layout;
 
             string src = cfg.PreferredSource ?? "Folia";
@@ -1551,6 +1561,8 @@ namespace SnowLyricsApp
                 if (cfg.EnableParticles) AddModuleTag("飘雪粒子", "Scene", true);
                 if (cfg.EnableAudioReactive) AddModuleTag("节拍跳动", "Lyrics", true);
                 if (cfg.EnableWordLift) AddModuleTag("逐字抬升", "Lyrics", true);
+                if (cfg.ShowCoverArt) AddModuleTag(string.Equals(cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase) ? "迷你封面" : "黑胶封面", "Lyrics", true);
+                if (cfg.EnableSpectrumBar) AddModuleTag("流光频谱", "Lyrics", true);
                 if (_activeModuleWrap.Children.Count == 0)
                     AddModuleTag("纯享极简", "Presets", false);
             }

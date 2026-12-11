@@ -24,13 +24,14 @@ namespace SnowLyricsApp
             {
                 Tuple.Create("单行极简", "Single"),
                 Tuple.Create("双行清爽", "Dual"),
-                Tuple.Create("三行诗意", "Triple")
+                Tuple.Create("三行诗意", "Triple"),
+                Tuple.Create("竖排诗词", "Vertical")
             };
             var segLayout = MakeSegmentedControl(layoutItems, "LayoutGroup", _layoutRadios, ly =>
             {
                 _host.Config.LyricLayout = ly;
                 if (ly == "Single") { _host.Config.ShowPrevLine = false; _host.Config.ShowNextLine = false; }
-                else if (ly == "Dual") { _host.Config.ShowPrevLine = false; _host.Config.ShowNextLine = true; }
+                else if (ly == "Dual" || ly == "Vertical") { _host.Config.ShowPrevLine = false; _host.Config.ShowNextLine = true; }
                 else { _host.Config.ShowPrevLine = true; _host.Config.ShowNextLine = true; }
                 _suppressEvents = true;
                 if (_chkPrev != null) _chkPrev.IsChecked = _host.Config.ShowPrevLine;
@@ -107,11 +108,18 @@ namespace SnowLyricsApp
             });
             _chkNext = MakeSwitchRow("显示下一句预告", v => { _host.Config.ShowNextLine = v; SyncLayoutFromLineSwitches(); });
             _chkMeta = MakeSwitchRow("显示歌曲名与歌手", v => { _host.Config.ShowMeta = v; _host.ApplyAndSaveFromSettings(null); });
+            _chkShowCoverArt = MakeSwitchRow("迷你专辑封面角标", v =>
+            {
+                _host.Config.ShowCoverArt = v;
+                _host.ApplyAndSaveFromSettings(null);
+                UpdateSummaryAside();
+            });
             leftCol.Children.Add(_chkSweep);
             leftCol.Children.Add(_chkWordLift);
             leftCol.Children.Add(_chkAudioReactive);
             leftCol.Children.Add(_chkNext);
             leftCol.Children.Add(_chkMeta);
+            leftCol.Children.Add(_chkShowCoverArt);
             Grid.SetColumn(leftCol, 0);
             toggleGrid.Children.Add(leftCol);
 
@@ -120,10 +128,24 @@ namespace SnowLyricsApp
             _chkTrans = MakeSwitchRow("外文双语翻译", v => { _host.Config.ShowTranslation = v; _host.ApplyAndSaveFromSettings(null); });
             _chkRomaji = MakeSwitchRow("罗马音 / 粤拼注音行", v => { _host.Config.ShowRomaji = v; _host.ApplyAndSaveFromSettings(null); });
             _chkAutoHide = MakeSwitchRow("暂停 5 秒自动渐隐", v => { _host.Config.AutoHideOnPause = v; _host.ApplyAndSaveFromSettings(null); });
+            _chkCoverVinyl = MakeSwitchRow("黑胶唱片旋转样式", v =>
+            {
+                _host.Config.CoverStyle = v ? "Vinyl" : "Rounded";
+                _host.ApplyAndSaveFromSettings(null);
+                UpdateSummaryAside();
+            });
+            _chkSpectrumBar = MakeSwitchRow("极简流光频谱细条", v =>
+            {
+                _host.Config.EnableSpectrumBar = v;
+                _host.ApplyAndSaveFromSettings(null);
+                UpdateSummaryAside();
+            });
             rightCol.Children.Add(_chkPrev);
             rightCol.Children.Add(_chkTrans);
             rightCol.Children.Add(_chkRomaji);
             rightCol.Children.Add(_chkAutoHide);
+            rightCol.Children.Add(_chkCoverVinyl);
+            rightCol.Children.Add(_chkSpectrumBar);
             Grid.SetColumn(rightCol, 2);
             toggleGrid.Children.Add(rightCol);
 
@@ -362,9 +384,11 @@ namespace SnowLyricsApp
         private void SyncLayoutFromLineSwitches()
         {
             var cfg = _host.Config;
-            string derived = (cfg.ShowPrevLine && cfg.ShowNextLine)
-                ? "Triple"
-                : ((!cfg.ShowPrevLine && !cfg.ShowNextLine) ? "Single" : "Dual");
+            string derived = string.Equals(cfg.LyricLayout, "Vertical", StringComparison.OrdinalIgnoreCase)
+                ? "Vertical"
+                : ((cfg.ShowPrevLine && cfg.ShowNextLine)
+                    ? "Triple"
+                    : ((!cfg.ShowPrevLine && !cfg.ShowNextLine) ? "Single" : "Dual"));
             cfg.LyricLayout = derived;
             bool prevSup = _suppressEvents;
             _suppressEvents = true;

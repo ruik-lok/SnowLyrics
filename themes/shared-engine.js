@@ -44,6 +44,16 @@
   let lastGradKey = "";
   let targetAudio = 0;
   let displayAudio = 0;
+  let isVerticalLayout = false;
+  let showCoverArtState = false;
+  let coverStyleState = "vinyl";
+  let coverUriState = "";
+  let spectrumEnabled = false;
+  let audioReactiveEnabled = false;
+  const SPEC_BAR_COUNT = 24;
+  const specBars = new Array(SPEC_BAR_COUNT).fill(0.06);
+  let specPhase = 0;
+  let lastCoverKey = "";
 
   const rootVarCache = Object.create(null);
   function setRootVar(k, v) {
@@ -177,7 +187,50 @@
     tiltDrag = null;
     postTilt3d(td.lastTy, td.lastTx, true);
   });
-  // Auto-inject #romaji phonetic line above #currentWrap and #currentShadow behind #currentText
+  // Auto-inject #metaRow (#coverBadge + #meta), #romaji phonetic line, #spectrumBar, and #currentShadow/#currentReflect
+  const metaOrig = $('meta');
+  let metaRowEl = $('metaRow');
+  let coverBadgeEl = $('coverBadge');
+  let coverImgEl = $('coverImg');
+  if (stage && metaOrig && !metaRowEl) {
+    metaRowEl = document.createElement('div');
+    metaRowEl.id = 'metaRow';
+    metaRowEl.className = 'meta-row';
+    coverBadgeEl = document.createElement('div');
+    coverBadgeEl.id = 'coverBadge';
+    coverBadgeEl.className = 'cover-badge hidden';
+    coverImgEl = document.createElement('img');
+    coverImgEl.id = 'coverImg';
+    coverImgEl.alt = '';
+    const holeEl = document.createElement('span');
+    holeEl.className = 'vinyl-hole';
+    coverBadgeEl.appendChild(coverImgEl);
+    coverBadgeEl.appendChild(holeEl);
+    stage.insertBefore(metaRowEl, metaOrig);
+    metaRowEl.appendChild(coverBadgeEl);
+    metaRowEl.appendChild(metaOrig);
+  }
+  const toolbarInit = $('toolbar');
+  let spectrumEl = $('spectrumBar');
+  const specCols = [];
+  if (stage && !spectrumEl) {
+    spectrumEl = document.createElement('div');
+    spectrumEl.id = 'spectrumBar';
+    spectrumEl.className = 'spectrum-bar hidden';
+    spectrumEl.setAttribute('aria-hidden', 'true');
+    for (let i = 0; i < SPEC_BAR_COUNT; i++) {
+      const col = document.createElement('span');
+      col.className = 'spec-col';
+      col.style.transform = 'scaleY(0.06)';
+      spectrumEl.appendChild(col);
+      specCols.push(col);
+    }
+    if (toolbarInit && toolbarInit.parentNode === stage) {
+      stage.insertBefore(spectrumEl, toolbarInit);
+    } else {
+      stage.appendChild(spectrumEl);
+    }
+  }
   let romajiEl = $('romaji');
   const curWrapInit = $('currentWrap');
   if (!romajiEl && stage && curWrapInit) {
@@ -236,7 +289,7 @@
       spans[2].classList.toggle('lit', step >= 4);
     }
   }
-  const toolbarInit = $('toolbar');
+  // Toolbar playback & quick action controls
   let btnMediaPrev = $('btnMediaPrev');
   let btnMediaPlay = $('btnMediaPlay');
   let btnMediaNext = $('btnMediaNext');
@@ -476,11 +529,11 @@
     lastFitArgs = { text: t, fontSize: fs, fontWeight: fw, fontStack: stack, letterSpacing: ls };
     const winW = window.innerWidth || 720;
     const has3d = document.body.classList.contains('has-3d');
-    const key = `${t}|${fs}|${fw}|${stack}|${ls}|${winW}|${has3d ? 1 : 0}`;
+    const key = `${t}|${fs}|${fw}|${stack}|${ls}|${winW}|${has3d ? 1 : 0}|${isVerticalLayout ? 1 : 0}`;
     if (key === lastFitKey) return;
     lastFitKey = key;
 
-    if (!t || t.length <= 2) {
+    if (isVerticalLayout || !t || t.length <= 2) {
       setRootVar('--line-fit-scale', '1');
       return;
     }
@@ -540,7 +593,7 @@
         }
       }
 
-      if (currentAnim === 'still') {
+      if (currentAnim === 'still' && !spectrumEnabled) {
         targetAudio = 0;
         displayAudio = 0;
       } else {
@@ -871,10 +924,17 @@
       useGrad = true;
     }
 
-    if (currentAnim === 'still') {
+    audioReactiveEnabled = !!s.enableAudioReactive;
+    spectrumEnabled = !!s.enableSpectrumBar;
+    if (spectrumEl) {
+      spectrumEl.classList.toggle('hidden', !spectrumEnabled);
+    }
+    if (!audioReactiveEnabled || currentAnim === 'still') {
+      setRootVar('--audio-pulse', '0');
+    }
+    if (currentAnim === 'still' && !spectrumEnabled) {
       targetAudio = 0;
       displayAudio = 0;
-      setRootVar('--audio-pulse', '0');
     } else {
       targetAudio = Math.max(0, Math.min(1, Number(s.audioLevel) || 0));
     }
@@ -892,8 +952,16 @@
     }
 
     const layout = (s.lyricLayout || 'Dual').toLowerCase();
+    isVerticalLayout = (layout === 'vertical');
+    document.body.classList.toggle('layout-vertical', isVerticalLayout);
     const showPrevEffective = !!s.showPrev;
     const showNextEffective = !!s.showNext;
+
+    showCoverArtState = !!s.showCoverArt;
+    coverStyleState = String(s.coverStyle || 'vinyl').toLowerCase() === 'rounded' ? 'rounded' : 'vinyl';
+    if (typeof s.coverUri === 'string') {
+      coverUriState = s.coverUri;
+    }
 
     const nextParticleStyle = String(s.particleStyle || 'snow').toLowerCase();
     if (nextParticleStyle !== particleStyle) {
@@ -913,6 +981,7 @@
     const retriggerList = [];
 
     const metaEl = $('meta');
+    let showMetaNow = false;
     if (metaEl) {
       const mText = s.meta || '';
       const metaChanged = mText !== lastMeta;
@@ -921,7 +990,7 @@
         metaEl.textContent = mText;
         if (mText) metaFlashUntil = Date.now() + 3500;
       }
-      const showMetaNow = !!(s.showMeta && mText && (layout !== 'single' || Date.now() < metaFlashUntil));
+      showMetaNow = !!(s.showMeta && mText && (layout !== 'single' || Date.now() < metaFlashUntil));
       if (showMetaNow !== lastMetaVisible) {
         lastMetaVisible = showMetaNow;
         metaEl.classList.toggle('hidden', !showMetaNow);
@@ -929,6 +998,28 @@
       if (metaChanged && mText && showMetaNow && currentAnim !== 'still') {
         retriggerList.push([metaEl, 'meta-reveal']);
       }
+    }
+    const showCoverNow = !!(showCoverArtState && coverUriState);
+    if (coverBadgeEl) {
+      const covKey = `${showCoverNow ? 1 : 0}|${coverStyleState}|${coverUriState}`;
+      if (covKey !== lastCoverKey) {
+        lastCoverKey = covKey;
+        coverBadgeEl.classList.toggle('hidden', !showCoverNow);
+        coverBadgeEl.classList.toggle('vinyl', coverStyleState === 'vinyl');
+        coverBadgeEl.classList.toggle('rounded', coverStyleState === 'rounded');
+        if (coverImgEl) {
+          if (coverUriState) {
+            if (coverImgEl.getAttribute('src') !== coverUriState) {
+              coverImgEl.src = coverUriState;
+            }
+          } else {
+            coverImgEl.removeAttribute('src');
+          }
+        }
+      }
+    }
+    if (metaRowEl) {
+      metaRowEl.classList.toggle('hidden', !showMetaNow && !showCoverNow);
     }
 
     const cur = s.current || '等待播放音乐...';
@@ -1283,9 +1374,9 @@
       }
     }
 
-    // 1.5 Smooth WASAPI audio-reactive pulse (only write CSS var when consumed)
+    // 1.5 Smooth WASAPI audio-reactive pulse & minimal spectrum bar
     let audioActive = false;
-    if (currentAnim !== 'still') {
+    if (audioReactiveEnabled || spectrumEnabled) {
       const aDiff = targetAudio - displayAudio;
       if (Math.abs(aDiff) > 0.004) {
         const alphaAudio = 1 - Math.exp(-(aDiff > 0 ? 22 : 10) * dt);
@@ -1294,8 +1385,35 @@
       } else if (displayAudio !== targetAudio) {
         displayAudio = targetAudio;
       }
-      if (hasWordEls || inInterludeState || (c && particlesEnabled)) {
+      if (audioReactiveEnabled && currentAnim !== 'still' && (hasWordEls || inInterludeState || (c && particlesEnabled))) {
         setRootVar('--audio-pulse', displayAudio.toFixed(3));
+      }
+    }
+
+    let spectrumActive = false;
+    if (spectrumEnabled && spectrumEl && specCols.length === SPEC_BAR_COUNT && !autoFadedState) {
+      const beat = isPlayingState ? Math.max(0, targetAudio - displayAudio) * 2.2 : 0;
+      if (isPlayingState) {
+        specPhase += dt * (2.6 + displayAudio * 5.2);
+      }
+      const rateUp = 1 - Math.exp(-26 * dt);
+      const rateDown = 1 - Math.exp(-12 * dt);
+      for (let i = 0; i < SPEC_BAR_COUNT; i++) {
+        const env = Math.sin(((i + 0.5) / SPEC_BAR_COUNT) * Math.PI);
+        const wave = 0.54 + 0.46 * Math.sin(specPhase * (1.05 + (i % 5) * 0.24) + i * 0.62);
+        const targetH = isPlayingState
+          ? Math.min(1, Math.max(0.06, (0.08 + displayAudio * 0.94 + beat * 0.34) * (0.42 + 0.58 * env) * wave))
+          : 0.06;
+        const diffH = targetH - specBars[i];
+        if (Math.abs(diffH) > 0.004) {
+          specBars[i] += diffH * (diffH > 0 ? rateUp : rateDown);
+          specCols[i].style.transform = `scaleY(${specBars[i].toFixed(3)})`;
+          spectrumActive = true;
+        } else if (specBars[i] !== targetH) {
+          specBars[i] = targetH;
+          specCols[i].style.transform = `scaleY(${targetH.toFixed(3)})`;
+        }
+        if (isPlayingState) spectrumActive = true;
       }
     }
 
@@ -1399,7 +1517,7 @@
     }
 
     const sweepActive = (!hasWordEls && sweepKaraoke && currentAnim !== 'still' && Math.abs(targetSweep - displaySweep) > 0.04);
-    const needMore = !autoFadedState && (anyWordAnimating || sweepActive || audioActive || particlesActive);
+    const needMore = !autoFadedState && (anyWordAnimating || sweepActive || audioActive || particlesActive || spectrumActive);
     if (needMore) {
       rafId = requestAnimationFrame(rafLoop);
     } else {

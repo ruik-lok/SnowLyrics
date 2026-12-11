@@ -1061,3 +1061,207 @@ body[data-shadow3d="chroma"][data-backdrop="light"]:not([data-shadow="none"]) .c
     var(--chroma-x, 3.8px) var(--chroma-y, 1.4px) var(--chroma-blur, 0.8px) rgba(255, 30, 128, 0.90),
     0 4px 10px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.32);
 }
+
+/* =========================================================
+   SnowLyrics v8.2 路线 B：
+   1) 迷你专辑封面 / 旋转黑胶角标 (.meta-row / .cover-badge)
+   2) 极简流光频谱细条 (.spectrum-bar / .spec-col)
+   3) 竖排诗词模式 (body.layout-vertical)
+   ========================================================= */
+
+.meta-row {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  max-width: 100%;
+  transition: opacity 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.meta-row .meta {
+  margin-bottom: 0;
+}
+body.paused .meta-row {
+  opacity: 0.52;
+}
+
+.cover-badge {
+  position: relative;
+  flex-shrink: 0;
+  width: 26px;
+  height: 26px;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 2px 8px rgba(4, 10, 24, 0.42), 0 0 10px var(--glow-color);
+  background: rgba(12, 18, 30, 0.65);
+}
+.cover-badge img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cover-badge .vinyl-hole {
+  display: none;
+}
+.cover-badge.vinyl {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  padding: 3px;
+  background: radial-gradient(circle, rgba(24, 28, 36, 0.96) 56%, rgba(8, 10, 16, 0.98) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  animation: vinylSpin 14s linear infinite;
+}
+.cover-badge.vinyl img {
+  border-radius: 50%;
+}
+.cover-badge.vinyl .vinyl-hole {
+  display: block;
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  transform: translate(-50%, -50%);
+  background: rgba(16, 22, 34, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.62);
+  pointer-events: none;
+}
+body.paused .cover-badge.vinyl,
+body.pre-song .cover-badge.vinyl {
+  animation-play-state: paused;
+}
+@keyframes vinylSpin {
+  from { transform: rotate(0deg); }
+  to   { transform: rotate(360deg); }
+}
+body[data-backdrop="light"] .cover-badge {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 2px 8px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.34);
+}
+
+/* 极简流光频谱细条 */
+.spectrum-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  height: 18px;
+  margin-top: 8px;
+  padding: 0 8px;
+  pointer-events: none;
+  opacity: 0.90;
+  transition: opacity 0.22s ease;
+}
+.spec-col {
+  display: block;
+  width: 2.5px;
+  height: 18px;
+  border-radius: 99px;
+  transform-origin: center bottom;
+  background: linear-gradient(180deg, var(--lyric-on) 0%, var(--lyric-on-end) 100%);
+  box-shadow: 0 0 6px var(--glow-color);
+  will-change: transform;
+}
+body[data-backdrop="light"] .spec-col {
+  box-shadow: 0 1px 4px rgba(var(--backdrop-shadow-rgb, 14, 52, 104), 0.45), 0 0 6px var(--glow-color);
+}
+body.paused .spectrum-bar {
+  opacity: 0.32;
+}
+
+/* 竖排诗词模式 (古风 / 留白壁纸专属) */
+body.layout-vertical .stage {
+  position: relative;
+  flex-direction: row-reverse;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 14px;
+  padding: 18px 24px 54px;
+  min-height: 260px;
+  max-height: 460px;
+}
+body.layout-vertical .meta-row {
+  flex-direction: column;
+  margin-bottom: 0;
+  margin-left: 6px;
+}
+body.layout-vertical .meta,
+body.layout-vertical .prev,
+body.layout-vertical .next,
+body.layout-vertical .trans,
+body.layout-vertical .romaji,
+body.layout-vertical .current,
+body.layout-vertical .current-shadow,
+body.layout-vertical .lyric-ghost {
+  writing-mode: vertical-rl;
+  text-orientation: upright;
+  max-height: 365px;
+  white-space: nowrap;
+  margin-bottom: 0;
+}
+body.layout-vertical .current-wrap {
+  width: auto;
+  min-height: 170px;
+  margin-bottom: 0 !important;
+  align-items: flex-start;
+  justify-content: center;
+}
+body.layout-vertical .current-reflect {
+  display: none !important;
+}
+body.layout-vertical .current {
+  background: linear-gradient(
+    180deg,
+    var(--lyric-on) 0%,
+    var(--lyric-on-end) calc(var(--sweep) - 6%),
+    rgba(255, 255, 255, 0.98) calc(var(--sweep) - 1%),
+    var(--lyric-off) calc(var(--sweep) + 6%),
+    var(--lyric-off) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+body.layout-vertical .kword.singing {
+  background: linear-gradient(
+    180deg,
+    var(--w-on, var(--lyric-on)) 0%,
+    var(--w-on, var(--lyric-on)) calc(var(--w-sweep) - 7%),
+    rgba(255, 255, 255, 0.98) calc(var(--w-sweep) - 1%),
+    var(--lyric-off) calc(var(--w-sweep) + 7%),
+    var(--lyric-off) 100%
+  );
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+body.layout-vertical .interlude {
+  writing-mode: horizontal-tb;
+  align-self: center;
+  margin: 0 4px;
+}
+body.layout-vertical .spectrum-bar {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  margin-top: 0;
+}
+body.layout-vertical.hovering:not(.locked) .spectrum-bar {
+  opacity: 0;
+}
+body.layout-vertical .toolbar {
+  position: absolute;
+  bottom: 8px;
+  left: 50%;
+  transform: translateX(-50%) translateY(4px);
+  margin-top: 0;
+}
+body.layout-vertical.hovering:not(.locked) .stage .toolbar {
+  margin-top: 0;
+  transform: translateX(-50%) translateY(0);
+}
