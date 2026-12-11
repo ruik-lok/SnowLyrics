@@ -157,6 +157,11 @@ namespace SnowLyricsApp
         private TextBlock _lblCacheEmptyHint;
         private Button _btnClearCache;
 
+        private Border _pillFoliaChannel;
+        private TextBlock _lblFoliaChannel;
+        private Border _pillFoliaMod;
+        private TextBlock _lblFoliaMod;
+
         private Run _runFontSizeVal;
         private Run _runSubFontScaleVal;
         private Run _runLineGapScaleVal;
@@ -1083,6 +1088,7 @@ namespace SnowLyricsApp
             RefreshLiveStatus();
             RefreshCacheInfo();
             RefreshHotkeyRows();
+            RefreshFoliaCard();
             UpdateManualSearchButtonState();
             UpdateRecommendedCardStates();
             _suppressEvents = false;
@@ -1115,6 +1121,7 @@ namespace SnowLyricsApp
                 _suppressEvents = false;
             }
             if (_activeTab == "Lyrics") UpdateLyricSyncPicker();
+            if (_activeTab == "System") RefreshFoliaCard();
             UpdateSummaryAside();
         }
 

@@ -12,6 +12,7 @@ perf-metrics.txt
 # Build outputs
 SnowLyrics.exe
 *.pdb
+dist/
 
 # Large local font binaries (place open-source .ttf/.otf in themes/fonts/)
 themes/fonts/*.ttf

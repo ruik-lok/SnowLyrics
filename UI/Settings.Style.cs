@@ -645,6 +645,50 @@ namespace SnowLyricsApp
             return false;
         }
 
+        private static List<Tuple<string, string, bool, int>> _cachedSysFonts;
+
+        private static int GetFeaturedFontPriority(string disp, string src)
+        {
+            string combined = (disp ?? "") + "|" + (src ?? "");
+            string[] featured = new[]
+            {
+                "霞鹜", "LXGW", "思源", "Noto", "得意黑", "Smiley", "朱雀", "小赖",
+                "方正", "汉仪", "KaiTi", "楷体", "FangSong", "仿宋"
+            };
+            for (int i = 0; i < featured.Length; i++)
+            {
+                if (combined.IndexOf(featured[i], StringComparison.OrdinalIgnoreCase) >= 0)
+                    return 100 - i;
+            }
+            return 0;
+        }
+
+        private static List<Tuple<string, string, bool, int>> GetSystemFontCatalog(bool forceRefresh)
+        {
+            if (!forceRefresh && _cachedSysFonts != null)
+                return _cachedSysFonts;
+
+            var zhKey = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
+            var list = Fonts.SystemFontFamilies
+                .Select(f =>
+                {
+                    string zh;
+                    string disp = (f.FamilyNames.TryGetValue(zhKey, out zh) && !string.IsNullOrEmpty(zh)) ? zh : f.Source;
+                    bool hasCjk = CheckFontSupportsCjk(f);
+                    int pri = hasCjk ? GetFeaturedFontPriority(disp, f.Source) : -1;
+                    return Tuple.Create(disp, f.Source, hasCjk, pri);
+                })
+                .GroupBy(x => x.Item2, StringComparer.OrdinalIgnoreCase)
+                .Select(g => g.First())
+                .OrderByDescending(x => x.Item3)
+                .ThenByDescending(x => x.Item4)
+                .ThenBy(x => x.Item1)
+                .ToList();
+
+            _cachedSysFonts = list;
+            return list;
+        }
+
         private void OpenFontPickerDialog()
         {
             var dlg = new Window
@@ -681,13 +725,20 @@ namespace SnowLyricsApp
             var btnCjk = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
             var tbCjk = new TextBlock { Text = "中文字体", FontSize = 12, FontWeight = FontWeights.SemiBold };
             btnCjk.Child = tbCjk;
-            var btnAll = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 5), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            var btnAll = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(10, 5, 10, 5), Margin = new Thickness(0, 0, 6, 0), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
             var tbAll = new TextBlock { Text = "全部本机", FontSize = 12 };
             btnAll.Child = tbAll;
+            var btnRefresh = new Border { CornerRadius = new CornerRadius(7), Padding = new Thickness(8, 5, 8, 5), BorderThickness = new Thickness(1), Cursor = Cursors.Hand };
+            btnRefresh.SetResourceReference(Border.BackgroundProperty, "CardBrush");
+            btnRefresh.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+            var tbRefresh = new TextBlock { Text = "刷新", FontSize = 12 };
+            tbRefresh.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+            btnRefresh.Child = tbRefresh;
             var countTb = new TextBlock { FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0) };
             countTb.SetResourceReference(TextBlock.ForegroundProperty, "MutedBrush");
             filterBtns.Children.Add(btnCjk);
             filterBtns.Children.Add(btnAll);
+            filterBtns.Children.Add(btnRefresh);
             filterBtns.Children.Add(countTb);
             Grid.SetColumn(filterBtns, 1);
             filterRow.Children.Add(filterBtns);
@@ -718,20 +769,7 @@ namespace SnowLyricsApp
             dock.Children.Add(listBorder);
 
             var imported = _host.GetImportedFonts();
-            var zhKey = System.Windows.Markup.XmlLanguage.GetLanguage("zh-cn");
-            var sysFonts = Fonts.SystemFontFamilies
-                .Select(f =>
-                {
-                    string zh;
-                    string disp = (f.FamilyNames.TryGetValue(zhKey, out zh) && !string.IsNullOrEmpty(zh)) ? zh : f.Source;
-                    bool hasCjk = CheckFontSupportsCjk(f);
-                    return Tuple.Create(disp, f.Source, hasCjk);
-                })
-                .GroupBy(x => x.Item2, StringComparer.OrdinalIgnoreCase)
-                .Select(g => g.First())
-                .OrderByDescending(x => x.Item3)
-                .ThenBy(x => x.Item1)
-                .ToList();
+            var sysFonts = GetSystemFontCatalog(false);
 
             Action<string> renderList = null;
             renderList = kw =>
@@ -787,6 +825,7 @@ namespace SnowLyricsApp
                     string label = sf.Item1;
                     string src = sf.Item2;
                     bool hasCjk = sf.Item3;
+                    bool isFeatured = sf.Item4 > 0;
                     bool isSel = string.IsNullOrEmpty(curFontFile)
                         && (string.Equals(curFontFam, src, StringComparison.OrdinalIgnoreCase)
                             || string.Equals(curFontFam, label, StringComparison.OrdinalIgnoreCase));
@@ -802,7 +841,7 @@ namespace SnowLyricsApp
                     var leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                     var tb = new TextBlock
                     {
-                        Text = isSel ? ("✓ " + label) : label,
+                        Text = isSel ? ("✓ " + label) : (isFeatured ? ("✦ " + label) : label),
                         FontSize = 13,
                         FontWeight = isSel ? FontWeights.SemiBold : FontWeights.Normal,
                         TextTrimming = TextTrimming.CharacterEllipsis,
@@ -862,6 +901,11 @@ namespace SnowLyricsApp
 
             btnCjk.MouseLeftButtonDown += (s, e) => { onlyCjk = true; syncFilterStyle(); renderList(searchBox.Text); };
             btnAll.MouseLeftButtonDown += (s, e) => { onlyCjk = false; syncFilterStyle(); renderList(searchBox.Text); };
+            btnRefresh.MouseLeftButtonDown += (s, e) =>
+            {
+                sysFonts = GetSystemFontCatalog(true);
+                renderList(searchBox.Text);
+            };
 
             var filterTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(150) };
             filterTimer.Tick += (ts, te) =>

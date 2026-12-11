@@ -44,6 +44,60 @@ namespace SnowLyricsApp
             card1Body.Children.Add(_chkStartup);
             panel.Children.Add(MakeSectionCard("窗口交互与避让", "点击穿透、窗口置顶、全屏自动避让与开机自启", card1Body, null, true, true, "shield"));
 
+            // ==================== Card 1.5: Folia Player Integration ====================
+            var foliaBody = new StackPanel();
+            foliaBody.Children.Add(MakeFoliaStatusRow(
+                "实时同步通道",
+                "开启 Folia Stage API 后自动升级 WebSocket 毫秒时钟与高清封面",
+                out _pillFoliaChannel,
+                out _lblFoliaChannel));
+            foliaBody.Children.Add(MakeRowDivider());
+            foliaBody.Children.Add(MakeFoliaStatusRow(
+                "Folium 桥接模组",
+                "打开 Folia 自启雪夜歌词、关闭同步退出，并在进度条旁添加控制按钮",
+                out _pillFoliaMod,
+                out _lblFoliaMod));
+
+            var foliaActions = new Grid { Margin = new Thickness(0, 10, 0, 0) };
+            foliaActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            foliaActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(10) });
+            foliaActions.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var btnRepairFolia = new Button
+            {
+                Content = "一键安装 / 修复模组",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(10, 7, 10, 7)
+            };
+            btnRepairFolia.Click += (s, e) =>
+            {
+                var res = _host.InstallOrRepairFoliaMod();
+                RefreshFoliaCard();
+                if (!res.Item1)
+                    MessageBox.Show(res.Item2, "Folia 模组安装提示", MessageBoxButton.OK, MessageBoxImage.Warning);
+            };
+            Grid.SetColumn(btnRepairFolia, 0);
+            foliaActions.Children.Add(btnRepairFolia);
+
+            var btnOpenFoliaModDir = new Button
+            {
+                Content = "打开模组目录",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(10, 7, 10, 7)
+            };
+            btnOpenFoliaModDir.Click += (s, e) =>
+            {
+                string dir = _host.GetFoliaModStatus().Item3;
+                if (!System.IO.Directory.Exists(dir))
+                    dir = System.IO.Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "folia-mod");
+                try { Process.Start("explorer.exe", dir); } catch { }
+            };
+            Grid.SetColumn(btnOpenFoliaModDir, 2);
+            foliaActions.Children.Add(btnOpenFoliaModDir);
+            foliaBody.Children.Add(foliaActions);
+
+            panel.Children.Add(MakeSectionCard("Folia 播放器联动", "检测实时时钟直连通道与 Folium 桌面联动模组状态", foliaBody, null, true, true, "layers"));
+
             // ==================== Card 2: Global Shortcuts ====================
             var card2Body = new StackPanel();
             var btnResetHotkeys = new Button { Content = "恢复默认", Style = (Style)FindResource("SubtleGhostButtonStyle") };
@@ -159,6 +213,55 @@ namespace SnowLyricsApp
             bool hasCache = count > 0;
             _btnClearCache.IsEnabled = hasCache;
             _lblCacheEmptyHint.Visibility = hasCache ? Visibility.Collapsed : Visibility.Visible;
+        }
+
+        private Grid MakeFoliaStatusRow(string title, string subtitle, out Border badge, out TextBlock badgeText)
+        {
+            var g = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var t1 = new TextBlock { Text = title, FontSize = 13, FontWeight = FontWeights.Medium };
+            t1.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
+            var t2 = new TextBlock { Text = subtitle, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0), TextWrapping = TextWrapping.Wrap };
+            t2.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            left.Children.Add(t1);
+            left.Children.Add(t2);
+            Grid.SetColumn(left, 0);
+            g.Children.Add(left);
+
+            badge = new Border
+            {
+                CornerRadius = new CornerRadius(7),
+                Padding = new Thickness(10, 4, 10, 4),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badgeText = new TextBlock { FontSize = 11.5, FontWeight = FontWeights.SemiBold };
+            badge.Child = badgeText;
+            Grid.SetColumn(badge, 2);
+            g.Children.Add(badge);
+            return g;
+        }
+
+        private void RefreshFoliaCard()
+        {
+            if (_host == null) return;
+            if (_pillFoliaChannel != null && _lblFoliaChannel != null)
+            {
+                var ch = _host.GetFoliaChannelStatus();
+                _lblFoliaChannel.Text = ch.Item1;
+                _pillFoliaChannel.SetResourceReference(Border.BackgroundProperty, ch.Item2 ? "SuccessSoftBrush" : "Paper2Brush");
+                _lblFoliaChannel.SetResourceReference(TextBlock.ForegroundProperty, ch.Item2 ? "SuccessBrush" : "Ink2Brush");
+            }
+            if (_pillFoliaMod != null && _lblFoliaMod != null)
+            {
+                var ms = _host.GetFoliaModStatus();
+                _lblFoliaMod.Text = ms.Item1;
+                _pillFoliaMod.SetResourceReference(Border.BackgroundProperty, ms.Item2 ? "SuccessSoftBrush" : "DangerHoverBgBrush");
+                _lblFoliaMod.SetResourceReference(TextBlock.ForegroundProperty, ms.Item2 ? "SuccessBrush" : "DangerBrush");
+            }
         }
 
         private Grid MakeEditableShortcutRow(string keyName, string desc)

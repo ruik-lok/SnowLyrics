@@ -5367,6 +5367,103 @@ namespace SnowLyricsApp
             return "出声侦测计时";
         }
 
+        public Tuple<string, bool> GetFoliaChannelStatus()
+        {
+            try
+            {
+                if (_foliaStage != null && _foliaStage.IsConnected)
+                    return Tuple.Create("Stage API 实时直连", true);
+
+                string connFile = IOPath.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
+                    "Folia", "stage", "connection.json");
+                if (File.Exists(connFile))
+                    return Tuple.Create("Stage API 重连中", false);
+
+                if (_currentSourceBadge != null
+                    && _currentSourceBadge.IndexOf("Folia", StringComparison.OrdinalIgnoreCase) >= 0)
+                    return Tuple.Create("Folia 32109 直连", true);
+            }
+            catch { }
+            return Tuple.Create("SMTC 通用同步", false);
+        }
+
+        private static string ResolveFoliaResourcesDir()
+        {
+            try
+            {
+                var ps = Process.GetProcessesByName("Folia");
+                try
+                {
+                    foreach (var p in ps)
+                    {
+                        try
+                        {
+                            string exe = p.MainModule != null ? p.MainModule.FileName : "";
+                            if (!string.IsNullOrEmpty(exe))
+                            {
+                                string resDir = IOPath.Combine(IOPath.GetDirectoryName(exe), "resources");
+                                if (Directory.Exists(resDir)) return resDir;
+                            }
+                        }
+                        catch { }
+                    }
+                }
+                finally
+                {
+                    foreach (var p in ps) { try { p.Dispose(); } catch { } }
+                }
+            }
+            catch { }
+            return @"D:\Folia\resources";
+        }
+
+        public Tuple<string, bool, string> GetFoliaModStatus()
+        {
+            string resDir = ResolveFoliaResourcesDir();
+            string targetDir = IOPath.Combine(resDir, "mods", "snowlyrics-bridge");
+            bool ok = Directory.Exists(targetDir)
+                && File.Exists(IOPath.Combine(targetDir, "mod.json"))
+                && File.Exists(IOPath.Combine(targetDir, "index.cjs"))
+                && File.Exists(IOPath.Combine(targetDir, "client.mjs"));
+            return Tuple.Create(ok ? "已安装 (v1.0.0)" : "未安装 / 需修复", ok, targetDir);
+        }
+
+        public Tuple<bool, string> InstallOrRepairFoliaMod()
+        {
+            try
+            {
+                string srcDir = IOPath.Combine(_baseDir, "folia-mod", "snowlyrics-bridge");
+                if (!Directory.Exists(srcDir))
+                    return Tuple.Create(false, "未找到模组源目录：" + srcDir);
+
+                string targetDir = GetFoliaModStatus().Item3;
+                string parentMods = IOPath.GetDirectoryName(targetDir);
+                string parentRes = IOPath.GetDirectoryName(parentMods);
+                if (!Directory.Exists(parentRes))
+                    return Tuple.Create(false, "未检测到 Folia 安装目录：" + parentRes);
+
+                if (!Directory.Exists(targetDir))
+                    Directory.CreateDirectory(targetDir);
+
+                string[] files = new[] { "mod.json", "index.cjs", "client.mjs" };
+                foreach (string f in files)
+                {
+                    string src = IOPath.Combine(srcDir, f);
+                    if (!File.Exists(src))
+                        return Tuple.Create(false, "缺少模组文件：" + src);
+                    File.Copy(src, IOPath.Combine(targetDir, f), true);
+                }
+
+                ShowToast("Folia 桥接模组已安装/修复，请重启 Folia 生效");
+                return Tuple.Create(true, targetDir);
+            }
+            catch (Exception ex)
+            {
+                return Tuple.Create(false, ex.Message);
+            }
+        }
+
         public List<Tuple<double, string>> GetLyricLinesSnapshot()
         {
             var res = new List<Tuple<double, string>>(_lyrics.Count);
