@@ -24,6 +24,9 @@ if (Test-Path "C:\Windows\System32\WinMetadata\Windows.Media.winmd") {
 $icon = Join-Path $dir "SnowLyrics-wings.ico"
 if (-not (Test-Path $icon)) { $icon = Join-Path $dir "SnowLyrics.ico" }
 
+$coreFiles = @(Get-ChildItem (Join-Path $dir "Core") -Filter "*.cs" -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
+$uiFiles = @(Get-ChildItem (Join-Path $dir "UI") -Filter "*.cs" -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.FullName })
+
 Write-Host "正在编译 SnowLyrics.exe ..."
 & $csc /nologo /target:winexe /out:"$dir\SnowLyrics.exe" /win32icon:"$icon" /utf8output `
     /r:System.dll /r:System.Core.dll /r:System.Drawing.dll /r:System.Windows.Forms.dll `
@@ -37,12 +40,8 @@ Write-Host "正在编译 SnowLyrics.exe ..."
     /r:"$dir\lib\Microsoft.Web.WebView2.Core.dll" /r:"$dir\lib\Microsoft.Web.WebView2.Wpf.dll" `
     $winmd `
     "$dir\SnowLyrics.cs" `
-    "$dir\UI\SettingsWindow.Core.cs" `
-    "$dir\UI\Settings.Presets.cs" `
-    "$dir\UI\Settings.Style.cs" `
-    "$dir\UI\Settings.Scene.cs" `
-    "$dir\UI\Settings.Lyrics.cs" `
-    "$dir\UI\Settings.System.cs"
+    $coreFiles `
+    $uiFiles
 
 if ($LASTEXITCODE -ne 0) {
     throw "编译失败，退出码: $LASTEXITCODE"

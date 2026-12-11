@@ -78,9 +78,9 @@ $manifestObj = [ordered]@{
     downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
     releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
     changelog   = @(
-        '新增竖排诗词模式（writing-mode: vertical-rl）与纵向卡拉 OK 扫光，搭配青绿竖排诗词精品预设',
-        '新增动态迷你专辑封面与旋转黑胶唱片角标（支持 Stage API 与 SMTC 双通道实时封面）',
-        '新增 24 柱极简流光频谱细条及黑胶频谱流光预设，扩充至 10 套场景预设'
+        '重构拆分核心代码至 Core/*.cs（FoliaStageClient/Win32Helper/BackdropSampler/KugouUiaProbe/Models）与动态编译清单',
+        '新增多显示器拓扑位置自动记忆（插拔外接屏/切分辨率自动恢复对应桌面坐标与安全区回拉）',
+        '保留全部 v8.2 竖排诗词、动态旋转黑胶封面、24 柱流光频谱条与四源并行搜词预览体验'
     )
 }
 $manifestJson = $manifestObj | ConvertTo-Json -Depth 4

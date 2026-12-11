@@ -2,7 +2,7 @@
   <img src="SnowLyrics.png" width="96" alt="SnowLyrics Logo" />
 </p>
 
-<h1 align="center">SnowLyrics v8.2</h1>
+<h1 align="center">SnowLyrics v8.3</h1>
 
 <p align="center">
   Windows 11 桌面悬浮歌词应用 — 基于 .NET Framework 4.8 WPF + WebView2 DirectComposition 无窗口合成架构
@@ -13,7 +13,7 @@
 ## 下载与快速使用
 
 - **思齐下载中心（国内高速直链 · 推荐）**：https://xz.saisqi.xyz/ （[Windows 绿色便携包直链](https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip)）
-- **GitHub Releases（`v8.2`）**：https://github.com/ruik-lok/SnowLyrics/releases/latest （[GitHub 直链](https://github.com/ruik-lok/SnowLyrics/releases/download/v8.2/SnowLyrics-v8.2-win64.zip)）
+- **GitHub Releases（`v8.3`）**：https://github.com/ruik-lok/SnowLyrics/releases/latest （[GitHub 直链](https://github.com/ruik-lok/SnowLyrics/releases/download/v8.3/SnowLyrics-v8.3-win64.zip)）
 
 > 解压至非 `C:` 盘任意目录，直接运行 `SnowLyrics.exe` 即可使用（无需额外安装）。Folia 播放器用户可在 **「设置 → 系统与维护 → Folia 播放器联动」** 一键安装桥接模组，实现打开 Folia 自启、关闭同步退出与进度条快捷按钮。
 
@@ -28,7 +28,7 @@
 - **应用内自动检查更新与热替换**：内置直连思齐下载中心（`xz.saisqi.xyz`）版本清单检测，自动比对版本号并校验安装包 SHA256 后无缝热替换重启升级（完整保留本地配置与歌词缓存）。
 - **模块化设置中心与悬浮播控**：6 大 `partial class` 模块化纯矢量高 DPI 设置中心（0 位图模糊），搭配 10 套场景校色预设（总计 13 套内置 `.snowtheme` 方案）；桌面悬停胶囊支持 **⏮ / ▶⏸ / ⏭** 迷你播控、投影快切、壁纸适配快切及单曲专属时间偏移自动记忆。
 - **竖排诗词、动态黑胶封面与流光频谱条**：支持古风/留白壁纸专属的 **竖排诗词模式**（纵向直立排版 + 自上而下卡拉 OK 扫光）、Folia / SMTC 双通道实时 **迷你封面与旋转黑胶角标**，以及与文字跳动解耦的 **24 柱极简流光频谱细条**。
-- **自定义全局热键与防遮挡**：支持 5 组全局快捷键可视化录制与实时冲突状态检测，配合鼠标点击穿透锁定、滚轮调字号、全屏游戏/视频自动避让、防 `Win+D` 最小化与多屏 DPI 动态自适应。
+- **自定义全局热键与多屏位置记忆**：支持 5 组全局快捷键可视化录制与实时冲突检测，配合鼠标点击穿透锁定、滚轮调字号、全屏自动避让、防 `Win+D` 最小化，以及 **多显示器拓扑位置自动记忆与越界安全区自动回拉**；核心层已按职责模块化拆分为 `Core/*.cs` 配合一键零依赖构建。
 - **Folia 播放器原生联动**：提供 Folium 2 桥接模组（`folia-mod/snowlyrics-bridge`）实现打开 Folia 自动静默启动、关闭同步退出与进度条按钮控制，并支持自动直连 Folia `Stage API` WebSocket 获取毫秒级时钟、`clipStartMs` 试听偏移与高清封面取色。
 - **本机字库中文检测与直连**：系统字库选择器支持真实汉字字形检测、常用精选中文置顶、实时样句预览、静态秒开缓存，以及 `%LOCALAPPDATA%\Microsoft\Windows\Fonts` 用户字体只读 `@font-face` 直连渲染。
 
