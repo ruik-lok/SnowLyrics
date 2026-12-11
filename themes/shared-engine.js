@@ -31,6 +31,7 @@
   let inInterludeState = false;
   let lastInterludeStep = -1;
   let lockedState = false;
+  let lockedHoverFadeState = false;
   let hoveringState = false;
   let lastTiltKey = "0.0|0.0|0.0";
   let currentAnim = "risefade";
@@ -52,6 +53,11 @@
   let audioReactiveEnabled = false;
   const SPEC_BAR_COUNT = 24;
   const specBars = new Array(SPEC_BAR_COUNT).fill(0.06);
+  const targetBands = new Array(SPEC_BAR_COUNT).fill(0.06);
+  let hasRealBands = false;
+  let displayModeState = "stage";
+  let showProgressLineState = false;
+  let songProgressState = 0;
   let specPhase = 0;
   let lastCoverKey = "";
 
@@ -232,6 +238,23 @@
       stage.appendChild(spectrumEl);
     }
   }
+  let songProgEl = $('songProgressBar');
+  let songProgFillEl = $('songProgressFill');
+  if (stage && !songProgEl) {
+    songProgEl = document.createElement('div');
+    songProgEl.id = 'songProgressBar';
+    songProgEl.className = 'song-progress hidden';
+    songProgEl.setAttribute('aria-hidden', 'true');
+    songProgFillEl = document.createElement('span');
+    songProgFillEl.id = 'songProgressFill';
+    songProgFillEl.className = 'fill';
+    songProgEl.appendChild(songProgFillEl);
+    if (toolbarInit && toolbarInit.parentNode === stage) {
+      stage.insertBefore(songProgEl, toolbarInit);
+    } else {
+      stage.appendChild(songProgEl);
+    }
+  }
   let romajiEl = $('romaji');
   const curWrapInit = $('currentWrap');
   if (!romajiEl && stage && curWrapInit) {
@@ -316,10 +339,18 @@
     btnMediaNext.title = '下一首';
     btnMediaNext.addEventListener('click', () => window.send('mediaNext'));
 
+    const btnMediaFav = document.createElement('button');
+    btnMediaFav.id = 'btnMediaFav';
+    btnMediaFav.className = 'media-btn';
+    btnMediaFav.textContent = '♥';
+    btnMediaFav.title = '在 Folia 中红心收藏当前歌曲';
+    btnMediaFav.addEventListener('click', () => window.send('mediaFavorite'));
+
     const firstChild = toolbarInit.firstChild;
     toolbarInit.insertBefore(btnMediaPrev, firstChild);
     toolbarInit.insertBefore(btnMediaPlay, firstChild);
     toolbarInit.insertBefore(btnMediaNext, firstChild);
+    toolbarInit.insertBefore(btnMediaFav, firstChild);
   }
   let btnClearOffset = $('btnClearOffset');
   if (!btnClearOffset && toolbarInit) {
@@ -365,6 +396,39 @@
     const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
     if (settingsBtn) toolbarInit.insertBefore(btnSearchLyrics, settingsBtn);
     else toolbarInit.appendChild(btnSearchLyrics);
+  }
+  let btnCopyLine = $('btnCopyLine');
+  if (!btnCopyLine && toolbarInit) {
+    btnCopyLine = document.createElement('button');
+    btnCopyLine.id = 'btnCopyLine';
+    btnCopyLine.textContent = '复制';
+    btnCopyLine.title = '复制当前歌词到剪贴板';
+    btnCopyLine.addEventListener('click', () => window.send('copyLine'));
+    const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
+    if (settingsBtn) toolbarInit.insertBefore(btnCopyLine, settingsBtn);
+    else toolbarInit.appendChild(btnCopyLine);
+  }
+  let btnQuoteCard = $('btnQuoteCard');
+  if (!btnQuoteCard && toolbarInit) {
+    btnQuoteCard = document.createElement('button');
+    btnQuoteCard.id = 'btnQuoteCard';
+    btnQuoteCard.textContent = '金句图';
+    btnQuoteCard.title = '生成歌词金句 PNG 卡片并复制';
+    btnQuoteCard.addEventListener('click', () => window.send('quoteCard'));
+    const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
+    if (settingsBtn) toolbarInit.insertBefore(btnQuoteCard, settingsBtn);
+    else toolbarInit.appendChild(btnQuoteCard);
+  }
+  let btnModeCycle = $('btnModeCycle');
+  if (!btnModeCycle && toolbarInit) {
+    btnModeCycle = document.createElement('button');
+    btnModeCycle.id = 'btnModeCycle';
+    btnModeCycle.textContent = '形态';
+    btnModeCycle.title = '切换显示形态（宽屏舞台 / 灵动胶囊 / 任务栏嵌入）';
+    btnModeCycle.addEventListener('click', () => window.send('cycleDisplayMode'));
+    const settingsBtn = toolbarInit.querySelector('button[onclick*="settings"]');
+    if (settingsBtn) toolbarInit.insertBefore(btnModeCycle, settingsBtn);
+    else toolbarInit.appendChild(btnModeCycle);
   }
 
   function rebuildWordDom(curText, cur) {
@@ -608,8 +672,21 @@
       if (currentAnim === 'still' && !spectrumEnabled) {
         targetAudio = 0;
         displayAudio = 0;
+        hasRealBands = false;
       } else {
         targetAudio = Math.max(0, Math.min(1, Number(s.audioLevel) || 0));
+        if (Array.isArray(s.bands) && s.bands.length === SPEC_BAR_COUNT) {
+          for (let i = 0; i < SPEC_BAR_COUNT; i++) {
+            targetBands[i] = Math.max(0.04, Math.min(1, Number(s.bands[i]) || 0.04));
+          }
+          hasRealBands = true;
+        } else {
+          hasRealBands = false;
+        }
+      }
+      if (typeof s.songProgress === 'number' && songProgFillEl && showProgressLineState) {
+        songProgressState = Math.max(0, Math.min(1, s.songProgress));
+        songProgFillEl.style.transform = `scaleX(${songProgressState.toFixed(4)})`;
       }
 
       targetElapsed = typeof s.lineElapsed === 'number' ? s.lineElapsed : 0;
@@ -736,6 +813,11 @@
     if (nextLocked !== lockedState) {
       lockedState = nextLocked;
       document.body.classList.toggle('locked', lockedState);
+    }
+    const nextLockedHoverFade = !!(s.lockedHoverFade && lockedState);
+    if (nextLockedHoverFade !== lockedHoverFadeState) {
+      lockedHoverFadeState = nextLockedHoverFade;
+      document.body.classList.toggle('locked-hover-fade', lockedHoverFadeState);
     }
     const nextTempAlt = !!s.tempAltDrag;
     if (nextTempAlt !== tempAltDragState) {
@@ -952,14 +1034,39 @@
     if (spectrumEl) {
       spectrumEl.classList.toggle('hidden', !spectrumEnabled);
     }
+    const nextDisplayMode = String(s.displayMode || 'stage').toLowerCase();
+    if (nextDisplayMode !== displayModeState) {
+      displayModeState = nextDisplayMode;
+      document.body.classList.toggle('mode-capsule', displayModeState === 'capsule');
+      requestAnimationFrame(reportStageBounds);
+    }
+    const nextShowProg = !!s.showProgressLine;
+    if (nextShowProg !== showProgressLineState) {
+      showProgressLineState = nextShowProg;
+      if (songProgEl) songProgEl.classList.toggle('hidden', !showProgressLineState);
+      requestAnimationFrame(reportStageBounds);
+    }
+    if (typeof s.songProgress === 'number' && songProgFillEl) {
+      songProgressState = Math.max(0, Math.min(1, s.songProgress));
+      songProgFillEl.style.transform = `scaleX(${songProgressState.toFixed(4)})`;
+    }
     if (!audioReactiveEnabled || currentAnim === 'still') {
       setRootVar('--audio-pulse', '0');
     }
     if (currentAnim === 'still' && !spectrumEnabled) {
       targetAudio = 0;
       displayAudio = 0;
+      hasRealBands = false;
     } else {
       targetAudio = Math.max(0, Math.min(1, Number(s.audioLevel) || 0));
+      if (Array.isArray(s.bands) && s.bands.length === SPEC_BAR_COUNT) {
+        for (let i = 0; i < SPEC_BAR_COUNT; i++) {
+          targetBands[i] = Math.max(0.04, Math.min(1, Number(s.bands[i]) || 0.04));
+        }
+        hasRealBands = true;
+      } else {
+        hasRealBands = false;
+      }
     }
 
     let diyStyle = document.getElementById('user-diy-css');
@@ -1020,6 +1127,7 @@
       }
       if (metaChanged && mText && showMetaNow && currentAnim !== 'still') {
         retriggerList.push([metaEl, 'meta-reveal']);
+        if (metaRowEl) retriggerList.push([metaRowEl, 'track-flash']);
       }
     }
     const showCoverNow = !!(showCoverArtState && coverUriState);
@@ -1422,11 +1530,16 @@
       const rateUp = 1 - Math.exp(-26 * dt);
       const rateDown = 1 - Math.exp(-12 * dt);
       for (let i = 0; i < SPEC_BAR_COUNT; i++) {
-        const env = Math.sin(((i + 0.5) / SPEC_BAR_COUNT) * Math.PI);
-        const wave = 0.54 + 0.46 * Math.sin(specPhase * (1.05 + (i % 5) * 0.24) + i * 0.62);
-        const targetH = isPlayingState
-          ? Math.min(1, Math.max(0.06, (0.08 + displayAudio * 0.94 + beat * 0.34) * (0.42 + 0.58 * env) * wave))
-          : 0.06;
+        let targetH = 0.06;
+        if (isPlayingState) {
+          if (hasRealBands) {
+            targetH = targetBands[i];
+          } else {
+            const env = Math.sin(((i + 0.5) / SPEC_BAR_COUNT) * Math.PI);
+            const wave = 0.54 + 0.46 * Math.sin(specPhase * (1.05 + (i % 5) * 0.24) + i * 0.62);
+            targetH = Math.min(1, Math.max(0.06, (0.08 + displayAudio * 0.94 + beat * 0.34) * (0.42 + 0.58 * env) * wave));
+          }
+        }
         const diffH = targetH - specBars[i];
         if (Math.abs(diffH) > 0.004) {
           specBars[i] += diffH * (diffH > 0 ? rateUp : rateDown);

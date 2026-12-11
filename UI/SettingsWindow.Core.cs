@@ -42,6 +42,7 @@ namespace SnowLyricsApp
         private readonly Dictionary<string, RadioButton> _animRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _motionSpeedRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _layoutRadios = new Dictionary<string, RadioButton>();
+        private readonly Dictionary<string, RadioButton> _displayModeRadios = new Dictionary<string, RadioButton>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, RadioButton> _alignRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _shadowRadios = new Dictionary<string, RadioButton>();
         private readonly Dictionary<string, RadioButton> _sourceRadios = new Dictionary<string, RadioButton>();
@@ -182,6 +183,12 @@ namespace SnowLyricsApp
         private Run _runTiltYVal, _runTiltXVal, _runTiltZVal, _run3dShadowDepthVal;
 
         private CheckBox _chkLock;
+        private CheckBox _chkHoverFadeLocked;
+        private TextBox _txtFullscreenWhitelist;
+        private TextBlock _lblHealthSummary;
+        private CheckBox _chkAutoPresetLuma;
+        private ComboBox _cmbLightPreset;
+        private ComboBox _cmbDarkPreset;
         private CheckBox _chkTopmost;
         private CheckBox _chkAntiWinD;
         private CheckBox _chkFullscreenYield;
@@ -198,6 +205,7 @@ namespace SnowLyricsApp
         private CheckBox _chkShowCoverArt;
         private CheckBox _chkCoverVinyl;
         private CheckBox _chkSpectrumBar;
+        private CheckBox _chkShowProgressLine;
         private CheckBox _chkDuetLayout;
 
         private Slider _sldFontSize;
@@ -254,7 +262,7 @@ namespace SnowLyricsApp
                     if (files != null && files.Length > 0)
                     {
                         string ext = (IOPath.GetExtension(files[0]) ?? "").ToLowerInvariant();
-                        allow = ext == ".lrc" || ext == ".txt" || ext == ".ttf" || ext == ".otf" || ext == ".woff2" || ext == ".snowtheme";
+                        allow = ext == ".lrc" || ext == ".krc" || ext == ".txt" || ext == ".ttf" || ext == ".otf" || ext == ".woff2" || ext == ".snowtheme";
                     }
                 }
                 e.Effects = allow ? DragDropEffects.Copy : DragDropEffects.None;
@@ -1028,6 +1036,8 @@ namespace SnowLyricsApp
             if (_animRadios.TryGetValue(cfg.AnimStyle ?? "RiseFade", out rb)) rb.IsChecked = true;
             if (_motionSpeedRadios.TryGetValue(cfg.MotionSpeed ?? "Normal", out rb)) rb.IsChecked = true;
             if (_layoutRadios.TryGetValue(cfg.LyricLayout ?? "Dual", out rb)) rb.IsChecked = true;
+            if (_displayModeRadios.TryGetValue(string.IsNullOrEmpty(cfg.DisplayMode) ? "Stage" : cfg.DisplayMode, out rb)) rb.IsChecked = true;
+            else if (_displayModeRadios.TryGetValue("Stage", out rb)) rb.IsChecked = true;
             if (_alignRadios.TryGetValue(cfg.TextAlign ?? "Center", out rb)) rb.IsChecked = true;
             if (_shadowRadios.TryGetValue(cfg.TextShadowStyle ?? "Soft", out rb)) rb.IsChecked = true;
             if (_sourceRadios.TryGetValue(cfg.PreferredSource ?? "Kugou", out rb)) rb.IsChecked = true;
@@ -1079,6 +1089,11 @@ namespace SnowLyricsApp
             RebuildFontPills();
 
             if (_chkLock != null) _chkLock.IsChecked = cfg.Locked;
+            if (_chkHoverFadeLocked != null) _chkHoverFadeLocked.IsChecked = cfg.HoverFadeWhenLocked;
+            if (_txtFullscreenWhitelist != null && !_txtFullscreenWhitelist.IsFocused)
+                _txtFullscreenWhitelist.Text = cfg.FullscreenWhitelist ?? "";
+            if (_chkAutoPresetLuma != null) _chkAutoPresetLuma.IsChecked = cfg.AutoSwitchPresetByLuma;
+            RefreshLumaPresetCombos();
             if (_chkTopmost != null) _chkTopmost.IsChecked = cfg.Topmost;
             if (_chkAntiWinD != null) _chkAntiWinD.IsChecked = cfg.PreventWinDHide;
             if (_chkFullscreenYield != null) _chkFullscreenYield.IsChecked = cfg.AutoHideFullscreen;
@@ -1096,6 +1111,7 @@ namespace SnowLyricsApp
             if (_chkShowCoverArt != null) _chkShowCoverArt.IsChecked = cfg.ShowCoverArt;
             if (_chkCoverVinyl != null) _chkCoverVinyl.IsChecked = !string.Equals(cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase);
             if (_chkSpectrumBar != null) _chkSpectrumBar.IsChecked = cfg.EnableSpectrumBar;
+            if (_chkShowProgressLine != null) _chkShowProgressLine.IsChecked = cfg.ShowProgressLine;
             if (_chkDuetLayout != null) _chkDuetLayout.IsChecked = cfg.EnableDuetLayout;
             if (_chkPlayerUiSync != null) _chkPlayerUiSync.IsChecked = cfg.EnablePlayerUiSync;
 
@@ -1142,7 +1158,11 @@ namespace SnowLyricsApp
                 _suppressEvents = false;
             }
             if (_activeTab == "Lyrics") UpdateLyricSyncPicker();
-            if (_activeTab == "System") RefreshFoliaCard();
+            if (_activeTab == "System")
+            {
+                RefreshFoliaCard();
+                if (_lblHealthSummary != null) _lblHealthSummary.Text = _host.GetRuntimeHealthSummary();
+            }
             UpdateSummaryAside();
         }
 

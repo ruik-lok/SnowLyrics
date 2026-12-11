@@ -47,7 +47,7 @@ namespace SnowLyricsApp
 {
     public partial class SnowLyricsWindow : Window
     {
-        public const string AppVersion = "8.5";
+        public const string AppVersion = "9.0";
         public const string UpdateManifestUrl = "https://xz.saisqi.xyz/version.json";
         public const string DownloadSiteUrl = "https://xz.saisqi.xyz/";
 
@@ -72,7 +72,12 @@ namespace SnowLyricsApp
         private int _lastFullLyricsVer = -1;
         private bool _lastFullPlaying = false;
         private bool _lastFullLocked = false;
+        private bool _lastFullLockedHoverFade = false;
         private bool _lastFullFaded = false;
+        private string _lastFullDisplayMode = "stage";
+        private bool _lastFullShowProgressLine = false;
+        private readonly double[] _fftBands = new double[WasapiSpectrumEngine.BandCount];
+        private bool _hasFftBands = false;
         private bool _lastFullInterlude = false;
         private bool _lastFullPreSong = false;
         private string _lastFullLineText = null;
@@ -108,6 +113,7 @@ namespace SnowLyricsApp
         private int _lastPushedWordsVer = -1;
         private string _currentCoverDataUri = "";
         private string _lastPushedCoverUri = null;
+        private byte[] _currentCoverBytes = null;
         private KugouUiaProbe _uiaProbe;
         private DateTime _lastUiaSyncUtc = DateTime.MinValue;
         private double _lastUiaRawPos = -1.0;
@@ -221,6 +227,8 @@ namespace SnowLyricsApp
         private string _currentSongId = "";
         private string _currentTitle = "";
         private string _currentArtist = "";
+        private double _currentDurationSec = 0.0;
+        private TaskbarLyricsForm _taskbarHost = null;
         private List<LyricLine> _lyrics = new List<LyricLine>();
         private int _currentIndex = -1;
         private double _timeOffset = 0.0;
@@ -239,6 +247,8 @@ namespace SnowLyricsApp
         private bool _isPlaying = false;
         private bool _isDuetSong = false;
         private bool _tempAltUnlock = false;
+        private bool _lockedHoverFadeActive = false;
+        private bool _lowPowerSleeping = false;
         private DateTime _pausedSince = DateTime.MinValue;
         private bool _isAutoFaded = false;
         private readonly Stopwatch _stopwatch = new Stopwatch();
@@ -803,661 +813,6 @@ namespace SnowLyricsApp
             }
         }
 
-        private System.Threading.Tasks.Task<CoreWebView2Environment> CreateWebViewEnvAsync()
-        {
-            string userDataDir = IOPath.Combine(_baseDir, "webview_data");
-            Directory.CreateDirectory(userDataDir);
-            var envOpts = new CoreWebView2EnvironmentOptions(
-                "--disable-features=msEdgeTranslate,AutofillServerCommunication,OptimizationHints --disable-background-networking --disable-extensions --disable-component-update --disable-sync --disable-gpu-shader-disk-cache --js-flags=--max-old-space-size=48");
-            return CoreWebView2Environment.CreateAsync(null, userDataDir, envOpts);
-        }
-
-        private async void InitWebSkinAsync()
-        {
-            if (!_cfg.UseWebSkin || !Directory.Exists(_themesDir)) return;
-            if (_webSkinIniting) return;
-            if (_overlayForm != null && !_overlayForm.IsDisposed) return;
-            _webSkinIniting = true;
-            try
-            {
-                UpdateDpiScale();
-                _appliedOverlayTopmost = null;
-                _overlayForm = new WebSkinOverlayForm(_cfg.Locked);
-                _overlayForm.Text = "SnowLyricsOverlay";
-                SyncOverlayGeometry();
-                _overlayForm.OnDpiChangedRect = rc =>
-                {
-                    UpdateDpiScale();
-                    if (_compCtrl != null)
-                    {
-                        if (Math.Abs(_compCtrl.RasterizationScale - _dpiScale) > 0.001)
-                            _compCtrl.RasterizationScale = _dpiScale;
-                        _compCtrl.Bounds = new System.Drawing.Rectangle(0, 0, _overlayForm.ClientSize.Width, _overlayForm.ClientSize.Height);
-                        DCompInterop.Commit(_dcompDev);
-                    }
-                };
-                _overlayForm.Resize += (s, e) =>
-                {
-                    if (_compCtrl != null)
-                    {
-                        _compCtrl.Bounds = new System.Drawing.Rectangle(0, 0, _overlayForm.ClientSize.Width, _overlayForm.ClientSize.Height);
-                        DCompInterop.Commit(_dcompDev);
-                    }
-                };
-                _overlayForm.LocationChanged += (s, e) =>
-                {
-                    if (_compCtrl != null)
-                    {
-                        try { _compCtrl.NotifyParentWindowPositionChanged(); } catch { }
-                    }
-                };
-                _overlayForm.DragEnter += (s, e) =>
-                {
-                    if (e.Data.GetDataPresent(WinForms.DataFormats.FileDrop))
-                        e.Effect = WinForms.DragDropEffects.Copy;
-                };
-                _overlayForm.DragDrop += (s, e) =>
-                {
-                    var files = e.Data.GetData(WinForms.DataFormats.FileDrop) as string[];
-                    if (files != null && files.Length > 0) HandleDroppedFile(files[0]);
-                };
-                _overlayForm.Show();
-                Win32Helper.DisableWin11BorderAndShadow(_overlayForm.Handle);
-                Win32Helper.SetClickThrough(_overlayForm.Handle, _cfg.Locked);
-
-                object rootVisual = DCompInterop.InitVisualTree(_overlayForm.Handle, out _dcompDev, out _dcompTarget, out _dcompVisual);
-
-                var envTask = _preEnvTask ?? CreateWebViewEnvAsync();
-                _preEnvTask = null;
-                var env = await envTask;
-                _pendingWebEnvMs = _coldStartSw.ElapsedMilliseconds;
-                _compCtrl = await env.CreateCoreWebView2CompositionControllerAsync(_overlayForm.Handle);
-                _pendingWebCtrlMs = _coldStartSw.ElapsedMilliseconds;
-                _compCtrl.DefaultBackgroundColor = System.Drawing.Color.Transparent;
-                _compCtrl.BoundsMode = CoreWebView2BoundsMode.UseRawPixels;
-                _compCtrl.ShouldDetectMonitorScaleChanges = false;
-                _compCtrl.RasterizationScale = _dpiScale;
-                _compCtrl.Bounds = new System.Drawing.Rectangle(0, 0, _overlayForm.ClientSize.Width, _overlayForm.ClientSize.Height);
-                _compCtrl.RootVisualTarget = rootVisual;
-                _compCtrl.IsVisible = true;
-                DCompInterop.Commit(_dcompDev);
-                _overlayForm.CompCtrl = _compCtrl;
-
-                _webCore = _compCtrl.CoreWebView2;
-                _webCore.Settings.AreDefaultContextMenusEnabled = false;
-                _webCore.Settings.IsStatusBarEnabled = false;
-                _webCore.SetVirtualHostNameToFolderMapping(
-                    "snowlyrics.local", _themesDir, CoreWebView2HostResourceAccessKind.Allow);
-                try
-                {
-                    string userFontsDir = IOPath.Combine(
-                        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                        "Microsoft", "Windows", "Fonts");
-                    if (Directory.Exists(userFontsDir))
-                    {
-                        _webCore.SetVirtualHostNameToFolderMapping(
-                            "snowuserfonts.local", userFontsDir, CoreWebView2HostResourceAccessKind.Allow);
-                    }
-                }
-                catch { }
-
-                _webCore.WebMessageReceived += OnWebMessageReceived;
-                _webCore.ProcessFailed += OnWebProcessFailed;
-                _webCore.NavigationCompleted += OnWebNavigationCompleted;
-
-                NavigateToCurrentWebSkin();
-                StartSkinWatcher();
-            }
-            catch
-            {
-                FallbackToNativeWpf();
-            }
-            finally
-            {
-                _webSkinIniting = false;
-            }
-        }
-
-        private long _pendingWebEnvMs = 0;
-        private long _pendingWebCtrlMs = 0;
-
-        private void OnWebProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs pe)
-        {
-            if (pe.ProcessFailedKind == CoreWebView2ProcessFailedKind.BrowserProcessExited ||
-                pe.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessExited ||
-                pe.ProcessFailedKind == CoreWebView2ProcessFailedKind.RenderProcessUnresponsive)
-            {
-                Dispatcher.BeginInvoke(new Action(FallbackToNativeWpf));
-            }
-        }
-
-        private void OnWebNavigationCompleted(object sender, CoreWebView2NavigationCompletedEventArgs e)
-        {
-            if (e.IsSuccess)
-            {
-                _webReady = true;
-                _webHovering = false;
-                if (_coldStartMs < 0)
-                {
-                    _coldStartMs = _coldStartSw.ElapsedMilliseconds;
-                    try
-                    {
-                        string metrics = string.Format(
-                            "HostVisibleMs={0}{1}WebEnvMs={2}{1}WebCtrlMs={3}{1}ColdStartMs={4}{1}",
-                            _hostVisibleMs, Environment.NewLine, _pendingWebEnvMs, _pendingWebCtrlMs, _coldStartMs);
-                        File.WriteAllText(IOPath.Combine(_baseDir, "perf-metrics.txt"), metrics);
-                    }
-                    catch { }
-                }
-                // Park the WPF controller window off-screen while keeping its HWND alive for global hotkeys & IPC
-                _rootBorder.Visibility = Visibility.Collapsed;
-                Opacity = 0;
-                Width = 1;
-                Height = 1;
-                Left = -32000;
-                Top = -32000;
-
-                _lastPushedWordsLineIdx = -2;
-                _webFullSyncNeeded = true;
-                _effectiveClickThrough = null;
-                if (_cfg.Locked) ApplyLockState(true, false);
-                else UpdateDynamicHitPassthrough();
-                PushStateToWebSkin(true);
-            }
-        }
-
-        private void UnhookWebCoreEvents()
-        {
-            if (_webCore == null) return;
-            try
-            {
-                _webCore.WebMessageReceived -= OnWebMessageReceived;
-                _webCore.ProcessFailed -= OnWebProcessFailed;
-                _webCore.NavigationCompleted -= OnWebNavigationCompleted;
-            }
-            catch { }
-        }
-
-        private void ReleaseWebCompositionResources()
-        {
-            UnhookWebCoreEvents();
-            if (_overlayForm != null) _overlayForm.CompCtrl = null;
-            if (_compCtrl != null)
-            {
-                try { _compCtrl.RootVisualTarget = null; } catch { }
-                try { DCompInterop.Commit(_dcompDev); } catch { }
-                try { _compCtrl.Close(); } catch { }
-                _compCtrl = null;
-            }
-            _webCore = null;
-            if (_dcompTarget != IntPtr.Zero)
-            {
-                try { DCompInterop.SetRoot(_dcompTarget, IntPtr.Zero); DCompInterop.Commit(_dcompDev); } catch { }
-            }
-            DCompInterop.SafeRelease(ref _dcompVisual);
-            DCompInterop.SafeRelease(ref _dcompTarget);
-            DCompInterop.SafeRelease(ref _dcompDev);
-        }
-
-        private void FallbackToNativeWpf()
-        {
-            _webReady = false;
-            ReleaseWebCompositionResources();
-            try { if (_overlayForm != null) { _overlayForm.Hide(); _overlayForm.Dispose(); } } catch { }
-            _overlayForm = null;
-            _appliedOverlayTopmost = null;
-            _effectiveClickThrough = null;
-            try
-            {
-                var h = new WindowInteropHelper(this).Handle;
-                if (h != IntPtr.Zero)
-                {
-                    if (_hwndSource != null && _hwndSource.CompositionTarget != null)
-                        _hwndSource.CompositionTarget.BackgroundColor = Colors.Transparent;
-                    Win32Helper.EnableFullGlass(h);
-                    Win32Helper.DisableWin11BorderAndShadow(h);
-                }
-                SizeToContent = SizeToContent.Height;
-                Left = _cfg.Left;
-                Top = _cfg.Top;
-                Width = _cfg.Width;
-                Opacity = 1.0;
-                _rootBorder.Opacity = _isAutoFaded ? 0.0 : _cfg.Opacity;
-                _metaText.Text = _curMetaText;
-                _prevLyric.Text = _curPrevText;
-                _unsungLyric.Text = _curLineText;
-                _sungLyric.Text = _curLineText;
-                _transLyric.Text = _curTransText;
-                _nextLyric.Text = _curNextText;
-                _interludePanel.Visibility = _curInInterlude ? Visibility.Visible : Visibility.Collapsed;
-                _rootBorder.Visibility = Visibility.Visible;
-                ApplyVisualSettings();
-                ApplyLockState(_cfg.Locked, false);
-            }
-            catch { }
-        }
-
-        private void NavigateToCurrentWebSkin()
-        {
-            if (_webCore == null) return;
-            string skin = _cfg.WebSkinName ?? "snow-night";
-            string idx = IOPath.Combine(_themesDir, skin, "index.html");
-            if (!File.Exists(idx))
-            {
-                var first = GetAvailableWebSkins().FirstOrDefault();
-                if (string.IsNullOrEmpty(first)) return;
-                skin = first;
-                _cfg.WebSkinName = skin;
-            }
-            string url = "https://snowlyrics.local/" + Uri.EscapeDataString(skin) + "/index.html?t=" + DateTime.UtcNow.Ticks;
-            _webCore.Navigate(url);
-        }
-
-        private void StartSkinWatcher()
-        {
-            if (_skinWatcher != null || !Directory.Exists(_themesDir)) return;
-            try
-            {
-                _skinReloadTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(260) };
-                _skinReloadTimer.Tick += (s, e) =>
-                {
-                    _skinReloadTimer.Stop();
-                    if (_cfg.UseWebSkin && _webCore != null)
-                        NavigateToCurrentWebSkin();
-                };
-                _skinWatcher = new FileSystemWatcher(_themesDir)
-                {
-                    IncludeSubdirectories = true,
-                    NotifyFilter = NotifyFilters.LastWrite | NotifyFilters.FileName | NotifyFilters.CreationTime,
-                    EnableRaisingEvents = true
-                };
-                FileSystemEventHandler onChange = (s, e) =>
-                {
-                    Dispatcher.BeginInvoke(new Action(() =>
-                    {
-                        if (_skinReloadTimer != null)
-                        {
-                            _skinReloadTimer.Stop();
-                            _skinReloadTimer.Start();
-                        }
-                    }));
-                };
-                _skinWatcher.Changed += onChange;
-                _skinWatcher.Created += onChange;
-                _skinWatcher.Renamed += (s, e) => onChange(s, e);
-            }
-            catch { }
-        }
-
-        private void OnWebMessageReceived(object sender, CoreWebView2WebMessageReceivedEventArgs e)
-        {
-            try
-            {
-                var msg = _webJss.DeserializeObject(e.WebMessageAsJson) as Dictionary<string, object>;
-                if (msg == null || !msg.ContainsKey("action")) return;
-                string action = Convert.ToString(msg["action"]);
-                double val = msg.ContainsKey("value") ? Convert.ToDouble(msg["value"]) : 0;
-
-                if (action == "drag" && (!_cfg.Locked || _tempAltUnlock))
-                {
-                    if (_overlayForm != null && !_overlayForm.IsDisposed)
-                    {
-                        if (_compCtrl != null)
-                        {
-                            try
-                            {
-                                _compCtrl.SendMouseInput(
-                                    CoreWebView2MouseEventKind.LeftButtonUp,
-                                    CoreWebView2MouseEventVirtualKeys.None,
-                                    0,
-                                    new System.Drawing.Point(0, 0));
-                            }
-                            catch { }
-                        }
-                        Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            if (_overlayForm == null || _overlayForm.IsDisposed || (_cfg.Locked && !_tempAltUnlock)) return;
-                            Win32Helper.BeginNativeDrag(_overlayForm.Handle);
-                            try
-                            {
-                                var scr = WinForms.Screen.FromHandle(_overlayForm.Handle);
-                                int centerX = scr.WorkingArea.Left + scr.WorkingArea.Width / 2;
-                                int winCenterX = _overlayForm.Left + _overlayForm.Width / 2;
-                                if (Math.Abs(winCenterX - centerX) <= 18)
-                                {
-                                    _overlayForm.Left = centerX - _overlayForm.Width / 2;
-                                    ShowToast("已磁吸至屏幕水平居中");
-                                }
-                            }
-                            catch { }
-                            UpdateDpiScale();
-                            _cfg.Left = Math.Round(_overlayForm.Left / _dpiScale);
-                            _cfg.Top = Math.Round(_overlayForm.Top / _dpiScale);
-                            if (_compCtrl != null)
-                            {
-                                try { _compCtrl.NotifyParentWindowPositionChanged(); } catch { }
-                            }
-                            SaveConfig();
-                            UpdateDynamicHitPassthrough();
-                        }));
-                    }
-                }
-                else if (action == "wheel" && (!_cfg.Locked || _tempAltUnlock))
-                {
-                    _cfg.FontSize = Math.Max(16, Math.Min(88, _cfg.FontSize + val));
-                    ApplyVisualSettings();
-                    PushStateToWebSkin(true);
-                    if (_settingsWin != null) _settingsWin.SyncFromHost();
-                    SaveConfig();
-                }
-                else if (action == "stageBounds" || action == "resizeHeight")
-                {
-                    if (msg.ContainsKey("left")) _stageLeft = Convert.ToDouble(msg["left"]);
-                    if (msg.ContainsKey("top")) _stageTop = Convert.ToDouble(msg["top"]);
-                    if (msg.ContainsKey("right")) _stageRight = Convert.ToDouble(msg["right"]);
-                    if (msg.ContainsKey("bottom")) _stageBottom = Convert.ToDouble(msg["bottom"]);
-                    if (msg.ContainsKey("left")) _hasStageBounds = true;
-                    _targetDipHeight = Math.Max(52, Math.Min(560, Math.Ceiling(val)));
-                    SyncOverlayGeometry();
-                }
-                else if (action == "offset") AdjustOffset(val);
-                else if (action == "reset") ResetTimerToZero();
-                else if (action == "clearOffset") ResetOffsetOnlyPublic();
-                else if (action == "mediaPrev") TriggerMediaControlAsync("prev");
-                else if (action == "mediaPlayPause") TriggerMediaControlAsync("playPause");
-                else if (action == "mediaNext") TriggerMediaControlAsync("next");
-                else if (action == "cycleShadow3d")
-                {
-                    string[] order = new string[] { "Float", "Extrude", "Floor", "Mirror", "Chroma", "Off" };
-                    string[] labels = new string[] { "悬浮投射", "立体浮雕", "斜投长影", "柔光倒影", "光学色散", "关闭" };
-                    string curS = NormalizeShadow3dStyle(_cfg.Shadow3dStyle);
-                    int idxS = Array.FindIndex(order, x => string.Equals(x, curS, StringComparison.OrdinalIgnoreCase));
-                    int nextIdxS = (idxS < 0) ? 0 : (idxS + 1) % order.Length;
-                    _cfg.Shadow3dStyle = order[nextIdxS];
-                    _cfg.Enable3dCastShadow = !string.Equals(_cfg.Shadow3dStyle, "Off", StringComparison.OrdinalIgnoreCase);
-                    ApplyVisualSettings();
-                    SaveConfig();
-                    PushStateToWebSkin(true);
-                    if (_settingsWin != null && _settingsWin.IsVisible)
-                        _settingsWin.SyncFromHost();
-                    ShowToast("3D 投影：" + labels[nextIdxS]);
-                }
-                else if (action == "setTilt3d" && !_cfg.Locked)
-                {
-                    double nextTy = msg.ContainsKey("tiltY") ? Convert.ToDouble(msg["tiltY"], CultureInfo.InvariantCulture) : _cfg.TiltY;
-                    double nextTx = msg.ContainsKey("tiltX") ? Convert.ToDouble(msg["tiltX"], CultureInfo.InvariantCulture) : _cfg.TiltX;
-                    bool isFinal = msg.ContainsKey("final") && Convert.ToBoolean(msg["final"]);
-                    _cfg.TiltY = Math.Round(Math.Max(-35.0, Math.Min(35.0, nextTy)), 1);
-                    _cfg.TiltX = Math.Round(Math.Max(-25.0, Math.Min(25.0, nextTx)), 1);
-                    Flash3dAlignGuide();
-                    if (isFinal)
-                    {
-                        ApplyVisualSettings();
-                        SaveConfig();
-                        PushStateToWebSkin(true);
-                        if (_settingsWin != null && _settingsWin.IsVisible)
-                            _settingsWin.SyncFromHost();
-                        ShowToast(string.Format("3D 视角：Y {0:+0;-0;0}° · X {1:+0;-0;0}°", (int)Math.Round(_cfg.TiltY), (int)Math.Round(_cfg.TiltX)));
-                    }
-                }
-                else if (action == "cycleAdapt")
-                {
-                    string cur = _cfg.WallpaperAdaptMode ?? "Off";
-                    string next = string.Equals(cur, "Off", StringComparison.OrdinalIgnoreCase)
-                        ? "AutoContrast"
-                        : (string.Equals(cur, "AutoContrast", StringComparison.OrdinalIgnoreCase)
-                            ? "FullHarmony"
-                            : (string.Equals(cur, "FullHarmony", StringComparison.OrdinalIgnoreCase) ? "AlbumArt" : "Off"));
-                    _cfg.WallpaperAdaptMode = next;
-                    ApplyVisualSettings();
-                    SaveConfig();
-                    PushStateToWebSkin(true);
-                    if (!string.Equals(next, "Off", StringComparison.OrdinalIgnoreCase))
-                        TriggerBackdropSampleAsync();
-                    if (_settingsWin != null && _settingsWin.IsVisible)
-                        _settingsWin.SyncFromHost();
-                    string msgLabel = next == "AlbumArt"
-                        ? "壁纸适配：专辑封面流光"
-                        : (next == "FullHarmony" ? "壁纸适配：全彩融合" : (next == "AutoContrast" ? "壁纸适配：智能对比" : "壁纸适配：已关闭"));
-                    ShowToast(msgLabel);
-                }
-                else if (action == "settings") OpenSettingsWindow();
-                else if (action == "searchLyrics") OpenSettingsToLyricsSearch();
-                else if (action == "lock") ApplyLockState(true, true);
-            }
-            catch { }
-        }
-
-        private void PushStateToWebSkin(bool force)
-        {
-            if (!_webReady || _webCore == null) return;
-            double minIntervalMs = (!_isPlaying || _isAutoFaded || !_lyricsVisible) ? 500.0 : 32.0;
-            if (!force && (DateTime.UtcNow - _lastWebPush).TotalMilliseconds < minIntervalMs) return;
-            _lastWebPush = DateTime.UtcNow;
-
-            try
-            {
-                double nowSec = Math.Max(0.0, GetPlaybackSeconds() + _timeOffset);
-                double progress = 1.0;
-                int activeIdx = (_lyrics.Count > 0 && _currentIndex >= 0 && _currentIndex < _lyrics.Count)
-                    ? _currentIndex
-                    : (_lyrics.Count > 0 && _currentIndex < 0 ? 0 : -1);
-                double lineElapsed = activeIdx >= 0 ? (nowSec - _lyrics[activeIdx].Time) : 0.0;
-                if (_lyrics.Count > 0 && _currentIndex >= 0 && _currentIndex < _lyrics.Count)
-                    progress = Math.Max(0.0, Math.Min(1.0, ComputeLineProgress(_lyrics[_currentIndex], _currentIndex, nowSec)));
-
-                if ((_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) && _isPlaying)
-                {
-                    float pk = AudioPeakHelper.GetMasterPeak();
-                    double raw = pk > 0f ? Math.Min(1.0, pk * 1.45) : 0.0;
-                    _smoothedAudioLevel = raw > _smoothedAudioLevel
-                        ? (_smoothedAudioLevel + (raw - _smoothedAudioLevel) * 0.45)
-                        : (_smoothedAudioLevel * 0.82);
-                }
-                else
-                {
-                    _smoothedAudioLevel *= 0.75;
-                }
-
-                bool effLocked = _cfg.Locked && !_tempAltUnlock;
-                bool needFull = force
-                    || _webFullSyncNeeded
-                    || activeIdx != _lastFullLineIdx
-                    || _lyricsVersion != _lastFullLyricsVer
-                    || _isPlaying != _lastFullPlaying
-                    || effLocked != _lastFullLocked
-                    || _isAutoFaded != _lastFullFaded
-                    || _curInInterlude != _lastFullInterlude
-                    || _curPreSong != _lastFullPreSong
-                    || !string.Equals(_curLineText, _lastFullLineText, StringComparison.Ordinal);
-
-                if (!needFull)
-                {
-                    double audioVal = (_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) ? Math.Round(_smoothedAudioLevel, 3) : 0.0;
-                    _fastPushSb.Clear();
-                    _fastPushSb.Append("{\"fast\":true,\"lineElapsed\":");
-                    _fastPushSb.Append(Math.Round(lineElapsed, 3).ToString(CultureInfo.InvariantCulture));
-                    _fastPushSb.Append(",\"progress\":");
-                    _fastPushSb.Append(Math.Round(progress, 4).ToString(CultureInfo.InvariantCulture));
-                    _fastPushSb.Append(",\"audioLevel\":");
-                    _fastPushSb.Append(audioVal.ToString(CultureInfo.InvariantCulture));
-                    _fastPushSb.Append(",\"timeText\":\"");
-                    _fastPushSb.Append(GetCurrentTimeDisplay());
-                    _fastPushSb.Append("\",\"isPlaying\":");
-                    _fastPushSb.Append(_isPlaying ? "true" : "false");
-                    _fastPushSb.Append(",\"inInterlude\":");
-                    _fastPushSb.Append(_curInInterlude ? "true" : "false");
-                    _fastPushSb.Append(",\"interludeRemain\":");
-                    _fastPushSb.Append(Math.Round(_curInterludeRemain, 2).ToString(CultureInfo.InvariantCulture));
-                    _fastPushSb.Append(",\"preSong\":");
-                    _fastPushSb.Append(_curPreSong ? "true" : "false");
-                    _fastPushSb.Append("}");
-                    _webCore.PostWebMessageAsJson(_fastPushSb.ToString());
-                    return;
-                }
-
-                _webFullSyncNeeded = false;
-                _lastFullLineIdx = activeIdx;
-                _lastFullLyricsVer = _lyricsVersion;
-                _lastFullPlaying = _isPlaying;
-                _lastFullLocked = effLocked;
-                _lastFullFaded = _isAutoFaded;
-                _lastFullInterlude = _curInInterlude;
-                _lastFullPreSong = _curPreSong;
-                _lastFullLineText = _curLineText;
-
-                int effWeight = _cfg.FontWeight > 0 ? _cfg.FontWeight : 500;
-                string userFontFile = string.IsNullOrEmpty(_cfg.CustomFontFile)
-                    ? ResolveUserFontFile(_cfg.FontFamily, effWeight)
-                    : "";
-
-                var payload = new Dictionary<string, object>
-                {
-                    { "fast", false },
-                    { "meta", _curMetaText ?? "" },
-                    { "prev", _curPrevText ?? "" },
-                    { "current", _curLineText ?? "" },
-                    { "next", _curNextText ?? "" },
-                    { "translation", _curTransText ?? "" },
-                    { "romaji", _currentRomaji ?? "" },
-                    { "showRomaji", _cfg.ShowRomaji },
-                    { "enableWordLift", _cfg.EnableWordLift },
-                    { "lineElapsed", Math.Round(lineElapsed, 3) },
-                    { "progress", progress },
-                    { "audioLevel", (_cfg.EnableAudioReactive || _cfg.EnableSpectrumBar) ? Math.Round(_smoothedAudioLevel, 3) : 0.0 },
-                    { "enableAudioReactive", _cfg.EnableAudioReactive },
-                    { "enableSpectrumBar", _cfg.EnableSpectrumBar },
-                    { "showCoverArt", _cfg.ShowCoverArt },
-                    { "coverStyle", string.Equals(_cfg.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase) ? "rounded" : "vinyl" },
-                    { "inInterlude", _curInInterlude },
-                    { "interludeRemain", Math.Round(_curInterludeRemain, 2) },
-                    { "preSong", _curPreSong },
-                    { "offsetSec", Math.Round(_timeOffset, 2) },
-                    { "timeText", GetCurrentTimeDisplay() },
-                    { "isPlaying", _isPlaying },
-                    { "locked", effLocked },
-                    { "tempAltDrag", _tempAltUnlock },
-                    { "duetActive", _cfg.EnableDuetLayout && _isDuetSong && !string.Equals(_cfg.LyricLayout, "Vertical", StringComparison.OrdinalIgnoreCase) },
-                    { "voicePart", (activeIdx >= 0 && activeIdx < _lyrics.Count) ? _lyrics[activeIdx].VoicePart : 0 },
-                    { "customCss", SanitizeCustomCss(_cfg.CustomCss) },
-                    { "fontSize", _cfg.FontSize },
-                    { "subFontScale", Math.Round(Math.Max(0.35, Math.Min(0.70, _cfg.SubFontScale > 0.25 ? _cfg.SubFontScale : 0.48)), 2) },
-                    { "lineGapScale", Math.Round(Math.Max(0.60, Math.Min(1.60, _cfg.LineGapScale > 0.30 ? _cfg.LineGapScale : 1.0)), 2) },
-                    { "fontFamily", ResolveWebFontFamily(_cfg.FontFamily) },
-                    { "fontWeight", effWeight },
-                    { "letterSpacing", _cfg.LetterSpacing },
-                    { "animStyle", _cfg.AnimStyle ?? "RiseFade" },
-                    { "motionSpeed", _cfg.MotionSpeed ?? "Normal" },
-                    { "lyricLayout", _cfg.LyricLayout ?? "Dual" },
-                    { "textAlign", _cfg.TextAlign ?? "Center" },
-                    { "shadowStyle", _cfg.TextShadowStyle ?? "Soft" },
-                    { "enableParticles", _cfg.EnableParticles },
-                    { "particleStyle", NormalizeParticleStyle(_cfg.ParticleStyle).ToLowerInvariant() },
-                    { "useCustomColors", _cfg.UseCustomColors },
-                    { "useGradient", _cfg.UseGradientColor },
-                    { "customOn", _cfg.CustomOnColor ?? "#F0F7FF" },
-                    { "customOnEnd", _cfg.CustomOnEndColor ?? "#B993FF" },
-                    { "customOff", _cfg.CustomOffColor ?? "#8CB2D4" },
-                    { "customGlow", _cfg.CustomGlowColor ?? "#6EA8FF" },
-                    { "unsungOpacity", _cfg.UnsungOpacity > 0.05 ? _cfg.UnsungOpacity : 0.54 },
-                    { "customFontFile", _cfg.CustomFontFile ?? "" },
-                    { "userFontFile", userFontFile },
-                    { "glowScale", _cfg.GlowScale },
-                    { "opacity", _cfg.Opacity },
-                    { "autoFaded", _isAutoFaded },
-                    { "karaokeSweep", _cfg.KaraokeSweep },
-                    { "showMeta", _cfg.ShowMeta },
-                    { "showPrev", _cfg.ShowPrevLine },
-                    { "showNext", _cfg.ShowNextLine },
-                    { "showTrans", _cfg.ShowTranslation },
-                    { "tiltY", Math.Round(_cfg.TiltY, 1) },
-                    { "tiltX", Math.Round(_cfg.TiltX, 1) },
-                    { "tiltZ", Math.Round(_cfg.TiltZ, 1) },
-                    { "enable3dShadow", !string.Equals(_cfg.Shadow3dStyle, "Off", StringComparison.OrdinalIgnoreCase) },
-                    { "shadow3dStyle", (_cfg.Shadow3dStyle ?? "Float").ToLowerInvariant() },
-                    { "shadow3dDepth", Math.Round(Math.Max(0.2, Math.Min(2.2, _cfg.Shadow3dDepth > 0.05 ? _cfg.Shadow3dDepth : 1.0)), 2) },
-                    { "backdropAdapt", string.Equals(_cfg.WallpaperAdaptMode, "AlbumArt", StringComparison.OrdinalIgnoreCase) ? "album" : (string.Equals(_cfg.WallpaperAdaptMode, "FullHarmony", StringComparison.OrdinalIgnoreCase) ? "harmony" : (string.Equals(_cfg.WallpaperAdaptMode, "AutoContrast", StringComparison.OrdinalIgnoreCase) ? "contrast" : "off")) },
-                    { "albumHasColors", _albumHasColors },
-                    { "albumOn", _albumOnHex ?? "" },
-                    { "albumEnd", _albumEndHex ?? "" },
-                    { "albumGlow", _albumGlowHex ?? "" },
-                    { "albumParticleRgb", _albumParticleRgb ?? "" },
-                    { "backdropTone", _backdropTone ?? "dark" },
-                    { "backdropLuma", Math.Round(_backdropLuma, 3) },
-                    { "backdropRgb", _backdropRgb ?? "64,148,226" },
-                    { "backdropShadowRgb", _backdropShadowRgb ?? "14,34,64" },
-                    { "ambientHalo", _cfg.AmbientHalo },
-                    { "show3dGuide", DateTime.UtcNow < _guide3dUntilUtc }
-                };
-                string curCov = _currentCoverDataUri ?? "";
-                if (force || !string.Equals(curCov, _lastPushedCoverUri, StringComparison.Ordinal))
-                {
-                    _lastPushedCoverUri = curCov;
-                    payload["coverUri"] = curCov;
-                }
-                if (force || activeIdx != _lastPushedWordsLineIdx || _lyricsVersion != _lastPushedWordsVer)
-                {
-                    _lastPushedWordsLineIdx = activeIdx;
-                    _lastPushedWordsVer = _lyricsVersion;
-                    if (activeIdx >= 0 && _lyrics[activeIdx].Words != null && _lyrics[activeIdx].Words.Count > 0)
-                    {
-                        var wArr = new List<Dictionary<string, object>>(_lyrics[activeIdx].Words.Count);
-                        foreach (var w in _lyrics[activeIdx].Words)
-                        {
-                            wArr.Add(new Dictionary<string, object>
-                            {
-                                { "o", Math.Round(w.OffsetSec, 3) },
-                                { "d", Math.Round(w.DurationSec, 3) },
-                                { "t", w.Text ?? "" }
-                            });
-                        }
-                        payload["words"] = wArr;
-                    }
-                    else
-                    {
-                        payload["words"] = new object[0];
-                    }
-                }
-                string json = _webJss.Serialize(payload);
-                _webCore.PostWebMessageAsJson(json);
-            }
-            catch { }
-        }
-
-        public List<string> GetAvailableWebSkins()
-        {
-            var list = new List<string>();
-            try
-            {
-                if (Directory.Exists(_themesDir))
-                {
-                    foreach (var d in Directory.GetDirectories(_themesDir))
-                    {
-                        if (File.Exists(IOPath.Combine(d, "index.html")))
-                            list.Add(IOPath.GetFileName(d));
-                    }
-                }
-            }
-            catch { }
-            return list;
-        }
-
-        public void SelectWebSkin(string skinName)
-        {
-            _cfg.WebSkinName = skinName;
-            _cfg.UseWebSkin = true;
-            _webFullSyncNeeded = true;
-            SaveConfig();
-            if (_webCore == null) InitWebSkinAsync();
-            else NavigateToCurrentWebSkin();
-        }
-
-        public void ReloadWebSkin()
-        {
-            if (_webCore != null)
-                NavigateToCurrentWebSkin();
-        }
-
         private string FontsDir { get { return IOPath.Combine(_themesDir, "fonts"); } }
         private string PresetsDir { get { return IOPath.Combine(_baseDir, "presets"); } }
 
@@ -1553,849 +908,7 @@ namespace SnowLyricsApp
             return cleaned;
         }
 
-        private static ThemePresetData PresetFromConfig(AppConfig c)
-        {
-            return new ThemePresetData
-            {
-                WebSkinName = string.IsNullOrEmpty(c.WebSkinName) ? "snow-night" : c.WebSkinName,
-                Theme = c.Theme ?? "SnowWhite",
-                UseCustomColors = c.UseCustomColors,
-                UseGradientColor = c.UseGradientColor,
-                CustomOnColor = c.CustomOnColor ?? "#F0F7FF",
-                CustomOnEndColor = c.CustomOnEndColor ?? "#B993FF",
-                CustomOffColor = c.CustomOffColor ?? "#8CB2D4",
-                CustomGlowColor = c.CustomGlowColor ?? "#6EA8FF",
-                UnsungOpacity = c.UnsungOpacity > 0.05 ? c.UnsungOpacity : 0.54,
-                FontFamily = string.IsNullOrEmpty(c.FontFamily) ? "Noto Serif SC" : c.FontFamily,
-                CustomFontFile = c.CustomFontFile ?? "",
-                FontWeight = c.FontWeight > 0 ? c.FontWeight : 500,
-                FontSize = c.FontSize >= 16 ? c.FontSize : 36,
-                LetterSpacing = c.LetterSpacing,
-                GlowScale = c.GlowScale >= 0 ? c.GlowScale : 1.0,
-                Opacity = c.Opacity > 0.1 ? c.Opacity : 0.95,
-                LyricLayout = string.IsNullOrEmpty(c.LyricLayout) ? "Dual" : c.LyricLayout,
-                ShowCoverArt = c.ShowCoverArt,
-                CoverStyle = string.IsNullOrEmpty(c.CoverStyle) ? "Vinyl" : c.CoverStyle,
-                EnableSpectrumBar = c.EnableSpectrumBar,
-                ShowMeta = c.ShowMeta,
-                ShowPrevLine = c.ShowPrevLine,
-                ShowNextLine = c.ShowNextLine,
-                ShowTranslation = c.ShowTranslation,
-                ShowRomaji = c.ShowRomaji,
-                KaraokeSweep = c.KaraokeSweep,
-                EnableWordLift = c.EnableWordLift,
-                EnableParticles = c.EnableParticles,
-                EnableAudioReactive = c.EnableAudioReactive,
-                AnimStyle = string.IsNullOrEmpty(c.AnimStyle) ? "FoliaSpring" : c.AnimStyle,
-                MotionSpeed = string.IsNullOrEmpty(c.MotionSpeed) ? "Normal" : c.MotionSpeed,
-                TextAlign = string.IsNullOrEmpty(c.TextAlign) ? "Center" : c.TextAlign,
-                TextShadowStyle = string.IsNullOrEmpty(c.TextShadowStyle) ? "Soft" : c.TextShadowStyle,
-                CustomCss = SanitizeCustomCss(c.CustomCss),
-                TiltY = c.TiltY,
-                TiltX = c.TiltX,
-                TiltZ = c.TiltZ,
-                WallpaperAdaptMode = string.IsNullOrEmpty(c.WallpaperAdaptMode) ? "Off" : c.WallpaperAdaptMode,
-                AmbientHalo = c.AmbientHalo,
-                Shadow3dStyle = NormalizeShadow3dStyle(c.Shadow3dStyle),
-                Shadow3dDepth = Math.Round(Math.Max(0.2, Math.Min(2.2, c.Shadow3dDepth > 0.05 ? c.Shadow3dDepth : 1.0)), 2),
-                ParticleStyle = NormalizeParticleStyle(c.ParticleStyle),
-                SubFontScale = Math.Round(Math.Max(0.35, Math.Min(0.70, c.SubFontScale > 0.25 ? c.SubFontScale : 0.48)), 2),
-                LineGapScale = Math.Round(Math.Max(0.60, Math.Min(1.60, c.LineGapScale > 0.30 ? c.LineGapScale : 1.0)), 2)
-            };
-        }
 
-        private void WritePresetToFile(ThemePresetData preset, string path)
-        {
-            WriteJsonAtomic(path, preset);
-        }
-
-        private static T ReadJsonNoBom<T>(string path) where T : class
-        {
-            byte[] raw = File.ReadAllBytes(path);
-            int start = (raw.Length >= 3 && raw[0] == 0xEF && raw[1] == 0xBB && raw[2] == 0xBF) ? 3 : 0;
-            if (start >= raw.Length) return null;
-            var ser = new DataContractJsonSerializer(typeof(T));
-            using (var ms = new MemoryStream(raw, start, raw.Length - start))
-                return (T)ser.ReadObject(ms);
-        }
-
-        private void EnsureStarterPresets()
-        {
-            try
-            {
-                Directory.CreateDirectory(PresetsDir);
-                var starterShadowDefaults = new Dictionary<string, Tuple<string, double>>(StringComparer.OrdinalIgnoreCase)
-                {
-                    { "莫奈极光无框", Tuple.Create("Mirror", 1.15) },
-                    { "绘光香槟舞台", Tuple.Create("Extrude", 1.05) },
-                    { "镜台灵魂出窍", Tuple.Create("Float", 1.15) },
-                    { "雪夜冰晶渐变", Tuple.Create("Float", 1.00) },
-                    { "浅色壁纸描边", Tuple.Create("Off", 1.00) },
-                    { "落日流金暖夜", Tuple.Create("Floor", 1.10) },
-                    { "晴空窗景电影感", Tuple.Create("Float", 1.05) },
-                    { "清墨浅底", Tuple.Create("Off", 1.00) },
-                    { "森系暖阳", Tuple.Create("Float", 0.95) },
-                    { "落日余晖", Tuple.Create("Floor", 1.05) },
-                    { "赛博霓虹夜", Tuple.Create("Chroma", 1.20) },
-                    { "青绿竖排诗词", Tuple.Create("Float", 1.00) },
-                    { "黑胶频谱流光", Tuple.Create("Float", 1.05) }
-                };
-                string[] existing = Directory.GetFiles(PresetsDir, "*.snowtheme");
-                foreach (string f in existing)
-                {
-                    try
-                    {
-                        string raw = ReadTextSmartEncoding(f);
-                        string pName = IOPath.GetFileNameWithoutExtension(f) ?? "";
-                        Tuple<string, double> defShadow;
-                        bool isStarter = starterShadowDefaults.TryGetValue(pName, out defShadow);
-                        bool needMigrateGlow = raw.IndexOf("\"GlowLevel\"", StringComparison.Ordinal) >= 0;
-                        bool needMigrateShadow = isStarter && raw.IndexOf("\"Shadow3dStyle\"", StringComparison.Ordinal) < 0;
-                        if (needMigrateGlow || needMigrateShadow)
-                        {
-                            var parsed = ReadJsonNoBom<ThemePresetData>(f);
-                            if (parsed != null)
-                            {
-                                if (!parsed.ShowMeta.HasValue) parsed.ShowMeta = true;
-                                if (!parsed.ShowTranslation.HasValue) parsed.ShowTranslation = true;
-                                if (!parsed.ShowRomaji.HasValue) parsed.ShowRomaji = true;
-                                if (!parsed.KaraokeSweep.HasValue) parsed.KaraokeSweep = true;
-                                if (!parsed.EnableAudioReactive.HasValue) parsed.EnableAudioReactive = false;
-                                if (isStarter && string.IsNullOrEmpty(parsed.Shadow3dStyle))
-                                {
-                                    parsed.Shadow3dStyle = defShadow.Item1;
-                                    if (!parsed.Shadow3dDepth.HasValue || parsed.Shadow3dDepth.Value < 0.15)
-                                        parsed.Shadow3dDepth = defShadow.Item2;
-                                }
-                                parsed.CustomCss = SanitizeCustomCss(parsed.CustomCss);
-                                WritePresetToFile(parsed, f);
-                            }
-                        }
-                    }
-                    catch { }
-                }
-
-                string pMonetPath = IOPath.Combine(PresetsDir, "莫奈极光无框.snowtheme");
-                if (!File.Exists(pMonetPath))
-                {
-                    var pMonet = new ThemePresetData
-                    {
-                        WebSkinName = "apple-glass",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Aurora",
-                        CustomOnColor = "#7AEBFF",
-                        CustomOnEndColor = "#B993FF",
-                        CustomOffColor = "#8CB2D4",
-                        CustomGlowColor = "#7E9BFF",
-                        UnsungOpacity = 0.90,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 42.2,
-                        FontWeight = 700,
-                        LetterSpacing = 2.86,
-                        GlowScale = 1.18,
-                        Opacity = 1.0,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaMonet",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = true,
-                        Shadow3dStyle = "Mirror",
-                        Shadow3dDepth = 1.15
-                    };
-                    WritePresetToFile(pMonet, pMonetPath);
-                }
-
-                string pLumierePath = IOPath.Combine(PresetsDir, "绘光香槟舞台.snowtheme");
-                if (!File.Exists(pLumierePath))
-                {
-                    var pLumiere = new ThemePresetData
-                    {
-                        WebSkinName = "warm-christmas",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Sunset",
-                        CustomOnColor = "#FFE28A",
-                        CustomOnEndColor = "#FF8BA7",
-                        CustomOffColor = "#E2C4A8",
-                        CustomGlowColor = "#FFB86C",
-                        UnsungOpacity = 0.72,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.2,
-                        GlowScale = 1.15,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaLumiere",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Extrude",
-                        Shadow3dDepth = 1.05
-                    };
-                    WritePresetToFile(pLumiere, pLumierePath);
-                }
-
-                string pDioramaPath = IOPath.Combine(PresetsDir, "镜台灵魂出窍.snowtheme");
-                if (!File.Exists(pDioramaPath))
-                {
-                    var pDiorama = new ThemePresetData
-                    {
-                        WebSkinName = "snow-night",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Ice",
-                        CustomOnColor = "#F0F7FF",
-                        CustomOnEndColor = "#7AEBFF",
-                        CustomOffColor = "#8CB2D4",
-                        CustomGlowColor = "#6EA8FF",
-                        UnsungOpacity = 0.75,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.0,
-                        GlowScale = 1.20,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaDiorama",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 1.15
-                    };
-                    WritePresetToFile(pDiorama, pDioramaPath);
-                }
-
-                string p1Path = IOPath.Combine(PresetsDir, "雪夜冰晶渐变.snowtheme");
-                if (!File.Exists(p1Path))
-                {
-                    var p1 = new ThemePresetData
-                    {
-                        WebSkinName = "snow-night",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Aurora",
-                        CustomOnColor = "#7AEBFF",
-                        CustomOnEndColor = "#B993FF",
-                        CustomOffColor = "#8CB2D4",
-                        CustomGlowColor = "#72B6FF",
-                        UnsungOpacity = 0.50,
-                        AnimStyle = "MaskedRise",
-                        MotionSpeed = "Normal",
-                        GlowScale = 1.10,
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 1.00
-                    };
-                    WritePresetToFile(p1, p1Path);
-                }
-
-                string p2Path = IOPath.Combine(PresetsDir, "浅色壁纸描边.snowtheme");
-                if (!File.Exists(p2Path))
-                {
-                    var p2 = new ThemePresetData
-                    {
-                        WebSkinName = "cinema-sub",
-                        UseCustomColors = true,
-                        UseGradientColor = false,
-                        Theme = "Moon",
-                        CustomOnColor = "#FFFFFF",
-                        CustomOffColor = "#DCE6F2",
-                        CustomGlowColor = "#4A90E2",
-                        UnsungOpacity = 0.76,
-                        TextShadowStyle = "Outline",
-                        FontWeight = 700,
-                        AnimStyle = "RiseFade",
-                        MotionSpeed = "Snappy",
-                        GlowScale = 0.70,
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = true,
-                        Shadow3dStyle = "Off",
-                        Shadow3dDepth = 1.00
-                    };
-                    WritePresetToFile(p2, p2Path);
-                }
-
-                string p3Path = IOPath.Combine(PresetsDir, "落日流金暖夜.snowtheme");
-                if (!File.Exists(p3Path))
-                {
-                    var p3 = new ThemePresetData
-                    {
-                        WebSkinName = "warm-christmas",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Sunset",
-                        CustomOnColor = "#FFE28A",
-                        CustomOnEndColor = "#FF8BA7",
-                        CustomOffColor = "#E2C4A8",
-                        CustomGlowColor = "#FFB86C",
-                        UnsungOpacity = 0.52,
-                        AnimStyle = "RiseFade",
-                        MotionSpeed = "Slow",
-                        GlowScale = 1.08,
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Floor",
-                        Shadow3dDepth = 1.10
-                    };
-                    WritePresetToFile(p3, p3Path);
-                }
-
-                string pSkyPath = IOPath.Combine(PresetsDir, "晴空窗景电影感.snowtheme");
-                if (!File.Exists(pSkyPath))
-                {
-                    var pSky = new ThemePresetData
-                    {
-                        WebSkinName = "apple-glass",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Moon",
-                        CustomOnColor = "#FFFFFF",
-                        CustomOnEndColor = "#DFF4FF",
-                        CustomOffColor = "#EAF7FF",
-                        CustomGlowColor = "#5EC2FF",
-                        UnsungOpacity = 0.88,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.4,
-                        GlowScale = 0.88,
-                        Opacity = 1.0,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaMonet",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        TiltY = 0.0,
-                        TiltX = 0.0,
-                        TiltZ = -2.0,
-                        WallpaperAdaptMode = "FullHarmony",
-                        AmbientHalo = true,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 1.05
-                    };
-                    WritePresetToFile(pSky, pSkyPath);
-                }
-
-                string pInkPath = IOPath.Combine(PresetsDir, "清墨浅底.snowtheme");
-                if (!File.Exists(pInkPath))
-                {
-                    var pInk = new ThemePresetData
-                    {
-                        WebSkinName = "apple-glass",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Moon",
-                        CustomOnColor = "#173A5E",
-                        CustomOnEndColor = "#2A638C",
-                        CustomOffColor = "#4A7496",
-                        CustomGlowColor = "#FFFFFF",
-                        UnsungOpacity = 0.72,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 39.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.0,
-                        GlowScale = 0.85,
-                        Opacity = 1.0,
-                        TextShadowStyle = "None",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaMonet",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = false,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AutoContrast",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Off",
-                        Shadow3dDepth = 1.00
-                    };
-                    WritePresetToFile(pInk, pInkPath);
-                }
-
-                string pForestPath = IOPath.Combine(PresetsDir, "森系暖阳.snowtheme");
-                if (!File.Exists(pForestPath))
-                {
-                    var pForest = new ThemePresetData
-                    {
-                        WebSkinName = "apple-glass",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "SnowWhite",
-                        CustomOnColor = "#FFFDF4",
-                        CustomOnEndColor = "#C9F2A8",
-                        CustomOffColor = "#B8D9B0",
-                        CustomGlowColor = "#9BE078",
-                        UnsungOpacity = 0.84,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 600,
-                        LetterSpacing = 2.2,
-                        GlowScale = 0.85,
-                        Opacity = 1.0,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaLumiere",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "FullHarmony",
-                        AmbientHalo = true,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 0.95
-                    };
-                    WritePresetToFile(pForest, pForestPath);
-                }
-
-                string pSunsetPath = IOPath.Combine(PresetsDir, "落日余晖.snowtheme");
-                if (!File.Exists(pSunsetPath))
-                {
-                    var pSunset = new ThemePresetData
-                    {
-                        WebSkinName = "warm-christmas",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Sunset",
-                        CustomOnColor = "#FFE08A",
-                        CustomOnEndColor = "#FF849B",
-                        CustomOffColor = "#E5C3B0",
-                        CustomGlowColor = "#FFA26B",
-                        UnsungOpacity = 0.80,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.2,
-                        GlowScale = 1.05,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaLumiere",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "FullHarmony",
-                        AmbientHalo = true,
-                        Shadow3dStyle = "Floor",
-                        Shadow3dDepth = 1.05
-                    };
-                    WritePresetToFile(pSunset, pSunsetPath);
-                }
-
-                string pCyberPath = IOPath.Combine(PresetsDir, "赛博霓虹夜.snowtheme");
-                if (!File.Exists(pCyberPath))
-                {
-                    var pCyber = new ThemePresetData
-                    {
-                        WebSkinName = "snow-night",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Aurora",
-                        CustomOnColor = "#56F0FF",
-                        CustomOnEndColor = "#FF6CE5",
-                        CustomOffColor = "#7C92C4",
-                        CustomGlowColor = "#B35CFF",
-                        UnsungOpacity = 0.72,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 42.0,
-                        FontWeight = 700,
-                        LetterSpacing = 2.4,
-                        GlowScale = 1.25,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaDiorama",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "Off",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Chroma",
-                        Shadow3dDepth = 1.20
-                    };
-                    WritePresetToFile(pCyber, pCyberPath);
-                }
-
-                string pVertPath = IOPath.Combine(PresetsDir, "青绿竖排诗词.snowtheme");
-                if (!File.Exists(pVertPath))
-                {
-                    var pVert = new ThemePresetData
-                    {
-                        WebSkinName = "snow-night",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "SnowWhite",
-                        CustomOnColor = "#F2FFF8",
-                        CustomOnEndColor = "#8AE8D2",
-                        CustomOffColor = "#8EC8B8",
-                        CustomGlowColor = "#5CD6B8",
-                        UnsungOpacity = 0.70,
-                        FontFamily = "朱雀仿宋",
-                        FontSize = 38.0,
-                        FontWeight = 500,
-                        LetterSpacing = 3.2,
-                        GlowScale = 1.0,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaLumiere",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Vertical",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        ShowCoverArt = true,
-                        CoverStyle = "Vinyl",
-                        EnableSpectrumBar = false,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        ParticleStyle = "Sakura",
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "FullHarmony",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 1.00,
-                        TiltY = -6.0,
-                        TiltX = 2.0,
-                        TiltZ = 0.0
-                    };
-                    WritePresetToFile(pVert, pVertPath);
-                }
-
-                string pVinylPath = IOPath.Combine(PresetsDir, "黑胶频谱流光.snowtheme");
-                if (!File.Exists(pVinylPath))
-                {
-                    var pVinyl = new ThemePresetData
-                    {
-                        WebSkinName = "apple-glass",
-                        UseCustomColors = true,
-                        UseGradientColor = true,
-                        Theme = "Aurora",
-                        CustomOnColor = "#7AEBFF",
-                        CustomOnEndColor = "#B993FF",
-                        CustomOffColor = "#8CB2D4",
-                        CustomGlowColor = "#7E9BFF",
-                        UnsungOpacity = 0.74,
-                        FontFamily = "Noto Serif SC",
-                        FontSize = 40.0,
-                        FontWeight = 500,
-                        LetterSpacing = 1.8,
-                        GlowScale = 1.15,
-                        Opacity = 0.98,
-                        TextShadowStyle = "Soft",
-                        TextAlign = "Center",
-                        AnimStyle = "FoliaMonet",
-                        MotionSpeed = "Normal",
-                        LyricLayout = "Dual",
-                        ShowMeta = true,
-                        ShowPrevLine = false,
-                        ShowNextLine = true,
-                        ShowTranslation = true,
-                        ShowRomaji = true,
-                        ShowCoverArt = true,
-                        CoverStyle = "Vinyl",
-                        EnableSpectrumBar = true,
-                        KaraokeSweep = true,
-                        EnableWordLift = false,
-                        EnableParticles = true,
-                        ParticleStyle = "Snow",
-                        EnableAudioReactive = false,
-                        WallpaperAdaptMode = "AlbumArt",
-                        AmbientHalo = false,
-                        Shadow3dStyle = "Float",
-                        Shadow3dDepth = 1.05,
-                        TiltY = -8.0,
-                        TiltX = 2.0,
-                        TiltZ = -2.0
-                    };
-                    WritePresetToFile(pVinyl, pVinylPath);
-                }
-            }
-            catch { }
-        }
-
-        public List<string> GetSavedPresetNames()
-        {
-            var list = new List<string>();
-            try
-            {
-                EnsureStarterPresets();
-                if (Directory.Exists(PresetsDir))
-                {
-                    foreach (var f in Directory.GetFiles(PresetsDir, "*.snowtheme").OrderBy(x => x))
-                        list.Add(IOPath.GetFileNameWithoutExtension(f));
-                }
-            }
-            catch { }
-            return list;
-        }
-
-        public bool SaveCurrentAsPreset(string name)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(name)) return false;
-                string clean = name.Trim();
-                foreach (char c in IOPath.GetInvalidFileNameChars())
-                    clean = clean.Replace(c.ToString(), "");
-                if (string.IsNullOrEmpty(clean)) return false;
-                Directory.CreateDirectory(PresetsDir);
-                WritePresetToFile(PresetFromConfig(_cfg), IOPath.Combine(PresetsDir, clean + ".snowtheme"));
-                _cfg.ActivePresetName = clean;
-                SaveConfig();
-                ShowToast("已保存预设：" + clean);
-                return true;
-            }
-            catch { return false; }
-        }
-
-        public bool ExportPresetToFile(string dstPath)
-        {
-            try
-            {
-                if (string.IsNullOrWhiteSpace(dstPath)) return false;
-                WritePresetToFile(PresetFromConfig(_cfg), dstPath);
-                ShowToast("已导出预设：" + IOPath.GetFileName(dstPath));
-                return true;
-            }
-            catch { return false; }
-        }
-
-        public bool ApplyPresetFromFile(string filePath)
-        {
-            try
-            {
-                if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return false;
-                var p = ReadJsonNoBom<ThemePresetData>(filePath);
-                if (p == null) return false;
-
-                // Apply visual & motion DIY properties while preserving window position/lock/sync settings
-                _cfg.WebSkinName = string.IsNullOrEmpty(p.WebSkinName) ? "snow-night" : p.WebSkinName;
-                _cfg.UseCustomColors = p.UseCustomColors;
-                _cfg.UseGradientColor = p.UseGradientColor;
-                _cfg.Theme = p.Theme ?? "SnowWhite";
-                _cfg.CustomOnColor = p.CustomOnColor ?? "#F0F7FF";
-                _cfg.CustomOnEndColor = p.CustomOnEndColor ?? "#B993FF";
-                _cfg.CustomOffColor = p.CustomOffColor ?? "#8CB2D4";
-                _cfg.CustomGlowColor = p.CustomGlowColor ?? "#6EA8FF";
-                _cfg.UnsungOpacity = p.UnsungOpacity > 0.05 ? p.UnsungOpacity : 0.54;
-                _cfg.FontFamily = string.IsNullOrEmpty(p.FontFamily) ? "Noto Serif SC" : p.FontFamily;
-                _cfg.CustomFontFile = p.CustomFontFile ?? "";
-                _cfg.FontWeight = p.FontWeight > 0 ? p.FontWeight : 500;
-                _cfg.FontSize = p.FontSize >= 16 ? p.FontSize : 36;
-                _cfg.LetterSpacing = p.LetterSpacing;
-                _cfg.GlowScale = p.GlowScale >= 0 ? p.GlowScale : 1.0;
-                _cfg.Opacity = p.Opacity > 0.1 ? p.Opacity : 0.95;
-                _cfg.LyricLayout = string.IsNullOrEmpty(p.LyricLayout) ? "Dual" : p.LyricLayout;
-                if (p.ShowCoverArt.HasValue) _cfg.ShowCoverArt = p.ShowCoverArt.Value;
-                if (!string.IsNullOrWhiteSpace(p.CoverStyle))
-                    _cfg.CoverStyle = string.Equals(p.CoverStyle, "Rounded", StringComparison.OrdinalIgnoreCase) ? "Rounded" : "Vinyl";
-                if (p.EnableSpectrumBar.HasValue) _cfg.EnableSpectrumBar = p.EnableSpectrumBar.Value;
-                _cfg.ShowMeta = p.ShowMeta.HasValue ? p.ShowMeta.Value : true;
-                _cfg.ShowPrevLine = p.ShowPrevLine;
-                _cfg.ShowNextLine = p.ShowNextLine;
-                _cfg.ShowTranslation = p.ShowTranslation.HasValue ? p.ShowTranslation.Value : true;
-                _cfg.ShowRomaji = p.ShowRomaji.HasValue ? p.ShowRomaji.Value : true;
-                _cfg.KaraokeSweep = p.KaraokeSweep.HasValue ? p.KaraokeSweep.Value : true;
-                _cfg.AnimStyle = string.IsNullOrEmpty(p.AnimStyle) ? "RiseFade" : p.AnimStyle;
-                _cfg.MotionSpeed = string.IsNullOrEmpty(p.MotionSpeed) ? "Normal" : p.MotionSpeed;
-                _cfg.TextAlign = string.IsNullOrEmpty(p.TextAlign) ? "Center" : p.TextAlign;
-                _cfg.TextShadowStyle = string.IsNullOrEmpty(p.TextShadowStyle) ? "Soft" : p.TextShadowStyle;
-                _cfg.EnableParticles = p.EnableParticles;
-                _cfg.EnableWordLift = p.EnableWordLift;
-                _cfg.EnableAudioReactive = p.EnableAudioReactive.HasValue ? p.EnableAudioReactive.Value : false;
-                _cfg.CustomCss = SanitizeCustomCss(p.CustomCss ?? "");
-                // 窗口位置、锁定状态与 3D 空间姿态均属于用户桌面布局，切换视觉预设不破坏已调好的 3D 角度
-                // 仅当预设明确非空指定了 WallpaperAdaptMode 时才更新适配开关，防止旧预设误关用户壁纸适配
-                if (!string.IsNullOrEmpty(p.WallpaperAdaptMode))
-                {
-                    _cfg.WallpaperAdaptMode = p.WallpaperAdaptMode;
-                    _cfg.AmbientHalo = p.AmbientHalo;
-                }
-                if (!string.IsNullOrWhiteSpace(p.Shadow3dStyle))
-                {
-                    _cfg.Shadow3dStyle = NormalizeShadow3dStyle(p.Shadow3dStyle);
-                    _cfg.Enable3dCastShadow = !string.Equals(_cfg.Shadow3dStyle, "Off", StringComparison.OrdinalIgnoreCase);
-                }
-                if (p.Shadow3dDepth.HasValue && p.Shadow3dDepth.Value >= 0.15)
-                {
-                    _cfg.Shadow3dDepth = Math.Max(0.2, Math.Min(2.2, p.Shadow3dDepth.Value));
-                }
-                if (!string.IsNullOrWhiteSpace(p.ParticleStyle))
-                {
-                    _cfg.ParticleStyle = NormalizeParticleStyle(p.ParticleStyle);
-                }
-                if (p.SubFontScale.HasValue && p.SubFontScale.Value >= 0.25)
-                {
-                    _cfg.SubFontScale = Math.Max(0.35, Math.Min(0.70, p.SubFontScale.Value));
-                }
-                if (p.LineGapScale.HasValue && p.LineGapScale.Value >= 0.30)
-                {
-                    _cfg.LineGapScale = Math.Max(0.60, Math.Min(1.60, p.LineGapScale.Value));
-                }
-                _cfg.ActivePresetName = IOPath.GetFileNameWithoutExtension(filePath) ?? "";
-
-                SelectWebSkin(_cfg.WebSkinName);
-                ApplyAndSaveFromSettings("已切换预设：" + IOPath.GetFileNameWithoutExtension(filePath));
-                if (!string.Equals(_cfg.WallpaperAdaptMode, "Off", StringComparison.OrdinalIgnoreCase))
-                    TriggerBackdropSampleAsync();
-                if (_settingsWin != null && _settingsWin.IsVisible) _settingsWin.SyncFromHost();
-                return true;
-            }
-            catch { return false; }
-        }
-
-        public bool ImportPresetFile(string srcPath)
-        {
-            try
-            {
-                if (string.IsNullOrEmpty(srcPath) || !File.Exists(srcPath)) return false;
-                Directory.CreateDirectory(PresetsDir);
-                string fn = IOPath.GetFileName(srcPath);
-                if (!fn.EndsWith(".snowtheme", StringComparison.OrdinalIgnoreCase))
-                    fn = IOPath.GetFileNameWithoutExtension(fn) + ".snowtheme";
-                string dst = IOPath.Combine(PresetsDir, fn);
-                if (!string.Equals(IOPath.GetFullPath(srcPath), IOPath.GetFullPath(dst), StringComparison.OrdinalIgnoreCase))
-                    File.Copy(srcPath, dst, true);
-                return ApplyPresetFromFile(dst);
-            }
-            catch { return false; }
-        }
-
-        public void ApplyNamedPreset(string presetName)
-        {
-            ApplyPresetFromFile(IOPath.Combine(PresetsDir, presetName + ".snowtheme"));
-        }
-
-        public void OpenCurrentSkinFolder()
-        {
-            try
-            {
-                string folder = IOPath.Combine(_themesDir, _cfg.WebSkinName ?? "snow-night");
-                if (!Directory.Exists(folder)) folder = _themesDir;
-                if (Directory.Exists(folder)) Process.Start("explorer.exe", folder);
-            }
-            catch { }
-        }
-
-        public string CreateCustomSkinCopy()
-        {
-            try
-            {
-                string src = IOPath.Combine(_themesDir, _cfg.WebSkinName ?? "snow-night");
-                if (!Directory.Exists(src)) src = IOPath.Combine(_themesDir, "snow-night");
-                string newName = "diy-" + DateTime.Now.ToString("HHmmss");
-                string dst = IOPath.Combine(_themesDir, newName);
-                Directory.CreateDirectory(dst);
-                foreach (var f in Directory.GetFiles(src))
-                    File.Copy(f, IOPath.Combine(dst, IOPath.GetFileName(f)), true);
-                SelectWebSkin(newName);
-                Process.Start("explorer.exe", dst);
-                return newName;
-            }
-            catch { return ""; }
-        }
 
         private Button MakeToolBtn(string text, Action onClick, bool accent = false)
         {
@@ -2470,6 +983,13 @@ namespace SnowLyricsApp
             menu.Items.Add(_menuSong);
             menu.Items.Add("⚙ 打开设置中心", null, (s, e) => OpenSettingsWindow());
             menu.Items.Add("🔍 搜词 / 换源...", null, (s, e) => OpenSettingsToLyricsSearch());
+            menu.Items.Add("📋 复制当前句", null, (s, e) => CopyCurrentLyricLine());
+            menu.Items.Add("🖼 生成歌词金句图", null, (s, e) => ExportCurrentLyricQuoteCard());
+            var menuMode = new WinForms.ToolStripMenuItem("🎭 切换显示形态");
+            menuMode.DropDownItems.Add("🖼 宽屏舞台模式", null, (s, e) => SetDisplayMode("Stage", true));
+            menuMode.DropDownItems.Add("💊 灵动胶囊迷你模式", null, (s, e) => SetDisplayMode("Capsule", true));
+            menuMode.DropDownItems.Add("📌 任务栏嵌入模式", null, (s, e) => SetDisplayMode("Taskbar", true));
+            menu.Items.Add(menuMode);
             menu.Items.Add("👁 显示 / 隐藏桌面歌词 (Ctrl+Alt+L)", null, (s, e) => ToggleVisibility());
             menu.Items.Add(new WinForms.ToolStripSeparator());
 
@@ -2827,7 +1347,7 @@ namespace SnowLyricsApp
                 _currentIndex = -1;
             }
             if (!_cfg.AutoHideOnPause && _isAutoFaded) RestoreFromAutoFade();
-            if (!string.Equals(_cfg.WallpaperAdaptMode ?? "Off", "Off", StringComparison.OrdinalIgnoreCase))
+            if (!string.Equals(_cfg.WallpaperAdaptMode ?? "Off", "Off", StringComparison.OrdinalIgnoreCase) || _cfg.AutoSwitchPresetByLuma)
                 TriggerBackdropSampleAsync();
             ApplyVisualSettings();
             UpdateLyricRender();
@@ -2873,7 +1393,8 @@ namespace SnowLyricsApp
         public void TriggerBackdropSampleAsync(bool forceEvenIfPaused)
         {
             string mode = _cfg.WallpaperAdaptMode ?? "Off";
-            if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)) return;
+            bool needAdapt = !string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase);
+            if (!needAdapt && !_cfg.AutoSwitchPresetByLuma) return;
             if (!_lyricsVisible || _fullscreenYielded || _isAutoFaded) return;
             if (!forceEvenIfPaused && !_isPlaying && _backdropHasSample) return;
             if (Interlocked.CompareExchange(ref _backdropSamplingFlag, 1, 0) != 0) return;
@@ -2914,6 +1435,7 @@ namespace SnowLyricsApp
                             }
                             if (_settingsWin != null && _settingsWin.IsVisible)
                                 _settingsWin.RefreshBackdropFromHost();
+                            TryAutoSwitchPresetByLuma(sample.Luma);
                         }));
                     }
                 }
@@ -2938,6 +1460,18 @@ namespace SnowLyricsApp
         }
         private async void TriggerMediaControlAsync(string cmd)
         {
+            if (cmd == "favorite")
+            {
+                bool favOk = false;
+                try
+                {
+                    if (_foliaStage != null && _foliaStage.IsConnected)
+                        favOk = await _foliaStage.SendControlAsync("favorite");
+                }
+                catch { }
+                ShowToast(favOk ? "已在 Folia 中切换红心收藏" : "当前 Folia 版本暂未开放红心接口");
+                return;
+            }
             bool ok = false;
             try
             {
@@ -3056,6 +1590,7 @@ namespace SnowLyricsApp
             if (string.Equals(keyName, "OffsetMinus", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyOffsetMinus;
             if (string.Equals(keyName, "OffsetPlus", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyOffsetPlus;
             if (string.Equals(keyName, "AlignLine", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyAlignLine;
+            if (string.Equals(keyName, "CycleDisplayMode", StringComparison.OrdinalIgnoreCase)) return _cfg.HotkeyCycleDisplayMode;
             return "";
         }
 
@@ -3083,6 +1618,7 @@ namespace SnowLyricsApp
             Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_MINUS);
             Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_PLUS);
             Win32Helper.UnregisterHotKey(h, Win32Helper.HK_ALIGN_LINE);
+            Win32Helper.UnregisterHotKey(h, Win32Helper.HK_CYCLE_MODE);
 
             var items = new Tuple<string, int, string>[]
             {
@@ -3090,7 +1626,8 @@ namespace SnowLyricsApp
                 Tuple.Create("ToggleLock", Win32Helper.HK_TOGGLE_LOCK, _cfg.HotkeyToggleLock),
                 Tuple.Create("OffsetMinus", Win32Helper.HK_OFFSET_MINUS, _cfg.HotkeyOffsetMinus),
                 Tuple.Create("OffsetPlus", Win32Helper.HK_OFFSET_PLUS, _cfg.HotkeyOffsetPlus),
-                Tuple.Create("AlignLine", Win32Helper.HK_ALIGN_LINE, _cfg.HotkeyAlignLine)
+                Tuple.Create("AlignLine", Win32Helper.HK_ALIGN_LINE, _cfg.HotkeyAlignLine),
+                Tuple.Create("CycleDisplayMode", Win32Helper.HK_CYCLE_MODE, _cfg.HotkeyCycleDisplayMode)
             };
 
             var failedHotkeys = new List<string>();
@@ -3134,6 +1671,7 @@ namespace SnowLyricsApp
             else if (string.Equals(keyName, "OffsetMinus", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyOffsetMinus = comboText;
             else if (string.Equals(keyName, "OffsetPlus", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyOffsetPlus = comboText;
             else if (string.Equals(keyName, "AlignLine", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyAlignLine = comboText;
+            else if (string.Equals(keyName, "CycleDisplayMode", StringComparison.OrdinalIgnoreCase)) _cfg.HotkeyCycleDisplayMode = comboText;
             else return false;
 
             SaveConfig();
@@ -3150,6 +1688,7 @@ namespace SnowLyricsApp
             _cfg.HotkeyOffsetMinus = "Ctrl+Alt+Left";
             _cfg.HotkeyOffsetPlus = "Ctrl+Alt+Right";
             _cfg.HotkeyAlignLine = "Ctrl+Alt+Enter";
+            _cfg.HotkeyCycleDisplayMode = "Ctrl+Alt+M";
             SaveConfig();
             ReloadGlobalHotkeys(false);
             ShowToast("已恢复默认全局快捷键");
@@ -3647,13 +2186,148 @@ namespace SnowLyricsApp
             }
         }
 
+        private void TryAutoSwitchPresetByLuma(double luma)
+        {
+            if (_cfg == null || !_cfg.AutoSwitchPresetByLuma) return;
+            string target = "";
+            if (luma >= 0.58)
+                target = (_cfg.LightBgPresetName ?? "").Trim();
+            else if (luma <= 0.44)
+                target = (_cfg.DarkBgPresetName ?? "").Trim();
+            if (string.IsNullOrEmpty(target)) return;
+            if (string.Equals(target, _cfg.ActivePresetName ?? "", StringComparison.OrdinalIgnoreCase)) return;
+
+            string presetPath = IOPath.Combine(PresetsDir, target + ".snowtheme");
+            if (!File.Exists(presetPath)) return;
+            if (ApplyPresetFromFile(presetPath))
+            {
+                string toneTxt = luma >= 0.58 ? "壁纸偏亮" : "壁纸偏暗";
+                ShowToast(toneTxt + "，已自动切换至「" + target + "」");
+            }
+        }
+
+        public string GetRuntimeHealthSummary()
+        {
+            double memMb = 0.0;
+            try
+            {
+                using (var p = Process.GetCurrentProcess())
+                    memMb = p.WorkingSet64 / 1048576.0;
+            }
+            catch { }
+            string src = string.IsNullOrEmpty(_currentSourceBadge) ? "待机中" : _currentSourceBadge;
+            string folia = (_foliaStage != null && _foliaStage.IsConnected) ? "已连接" : "未连接";
+            string pwr = _lowPowerSleeping ? "低功耗休眠" : (_isPlaying ? "活跃播放" : "待机活跃");
+            return string.Format(CultureInfo.InvariantCulture,
+                "内存 {0:0} MB · 源: {1} · Folia: {2} · 模式: {3}",
+                memMb, src, folia, pwr);
+        }
+
+        public void CopyCurrentLyricLine()
+        {
+            try
+            {
+                string main = (_curLineText ?? "").Trim();
+                if (string.IsNullOrEmpty(main) || main == "等待播放音乐...")
+                {
+                    ShowToast("当前暂无可复制的歌词");
+                    return;
+                }
+                string txt = main;
+                if (!string.IsNullOrWhiteSpace(_curTransText))
+                    txt = main + Environment.NewLine + _curTransText.Trim();
+                Clipboard.SetText(txt);
+                ShowToast("已复制当前歌词");
+            }
+            catch
+            {
+                ShowToast("复制到剪贴板失败");
+            }
+        }
+
+        public void ExportCurrentLyricQuoteCard()
+        {
+            try
+            {
+                string main = (_curLineText ?? "").Trim();
+                if (string.IsNullOrEmpty(main) || main == "等待播放音乐...")
+                {
+                    ShowToast("当前暂无可生成的歌词句");
+                    return;
+                }
+                string accent = _albumHasColors && !string.IsNullOrEmpty(_albumOnHex)
+                    ? _albumOnHex
+                    : (_cfg.UseCustomColors && !string.IsNullOrEmpty(_cfg.CustomOnColor) ? _cfg.CustomOnColor : "#6EA8FF");
+                string endHex = _albumHasColors && !string.IsNullOrEmpty(_albumEndHex)
+                    ? _albumEndHex
+                    : (_cfg.UseCustomColors && !string.IsNullOrEmpty(_cfg.CustomOnEndColor) ? _cfg.CustomOnEndColor : "#B993FF");
+
+                string savedPath = LyricCardExporter.ExportQuoteCard(
+                    _baseDir,
+                    main,
+                    _curTransText ?? "",
+                    _currentTitle ?? "",
+                    _currentArtist ?? "",
+                    _currentCoverBytes,
+                    _cfg.FontFamily ?? "Microsoft YaHei UI",
+                    accent,
+                    endHex);
+
+                if (!string.IsNullOrEmpty(savedPath) && File.Exists(savedPath))
+                {
+                    try
+                    {
+                        var bi = new System.Windows.Media.Imaging.BitmapImage();
+                        bi.BeginInit();
+                        bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                        bi.UriSource = new Uri(savedPath, UriKind.Absolute);
+                        bi.EndInit();
+                        bi.Freeze();
+                        Clipboard.SetImage(bi);
+                    }
+                    catch { }
+                    ShowToast("金句卡片已复制到剪贴板并保存至 exports");
+                }
+                else
+                {
+                    ShowToast("生成金句卡片失败");
+                }
+            }
+            catch
+            {
+                ShowToast("生成金句卡片失败");
+            }
+        }
+
         public void LoadLocalLrcFile(string filePath)
         {
             try
             {
                 if (!File.Exists(filePath)) return;
-                string content = ReadTextSmartEncoding(filePath);
-                var rawLrc = new CachedLyrics { Source = "本地 LRC", Format = "lrc", Content = content };
+                string ext = (IOPath.GetExtension(filePath) ?? "").ToLowerInvariant();
+                CachedLyrics rawLrc;
+                if (ext == ".krc")
+                {
+                    byte[] rawBytes = File.ReadAllBytes(filePath);
+                    string decoded = DecodeKrc(rawBytes);
+                    if (string.IsNullOrWhiteSpace(decoded))
+                    {
+                        string textFallback = ReadTextSmartEncoding(filePath);
+                        if (RxKrcHasLine.IsMatch(textFallback))
+                            decoded = textFallback;
+                    }
+                    if (string.IsNullOrWhiteSpace(decoded))
+                    {
+                        ShowToast("无法解密或解析该 KRC 文件");
+                        return;
+                    }
+                    rawLrc = new CachedLyrics { Source = "本地 KRC", Format = "krc", Content = decoded };
+                }
+                else
+                {
+                    string content = ReadTextSmartEncoding(filePath);
+                    rawLrc = new CachedLyrics { Source = "本地 LRC", Format = "lrc", Content = content };
+                }
                 var parsed = ParseCachedLyrics(rawLrc);
                 if (parsed.Count > 0)
                 {
@@ -3661,7 +2335,7 @@ namespace SnowLyricsApp
                     _lyrics = parsed;
                     _isDuetSong = ComputeIsDuet(_lyrics);
                     _lyricsVersion++;
-                    _currentSourceBadge = "本地 LRC";
+                    _currentSourceBadge = rawLrc.Source;
                     _currentIndex = -1;
                     UpdateLyricRender();
                     PushStateToWebSkin(true);
@@ -3870,245 +2544,6 @@ namespace SnowLyricsApp
             }
         }
 
-        private static Version ParseVersionSafe(string ver)
-        {
-            string s = (ver ?? "").Trim().TrimStart('v', 'V');
-            if (string.IsNullOrEmpty(s)) return new Version(0, 0, 0, 0);
-            if (!s.Contains(".")) s += ".0";
-            Version v;
-            if (Version.TryParse(s, out v)) return v;
-            var parts = s.Split('.');
-            int maj = 0, min = 0, bld = 0, rev = 0;
-            if (parts.Length > 0) int.TryParse(parts[0], out maj);
-            if (parts.Length > 1) int.TryParse(parts[1], out min);
-            if (parts.Length > 2) int.TryParse(parts[2], out bld);
-            if (parts.Length > 3) int.TryParse(parts[3], out rev);
-            return new Version(Math.Max(0, maj), Math.Max(0, min), Math.Max(0, bld), Math.Max(0, rev));
-        }
-
-        private static int CompareVersionStrings(string a, string b)
-        {
-            return ParseVersionSafe(a).CompareTo(ParseVersionSafe(b));
-        }
-
-        public Task<AppUpdateInfo> CheckForUpdateAsync()
-        {
-            return Task.Run(() =>
-            {
-                var info = new AppUpdateInfo { CurrentVersion = AppVersion };
-                try
-                {
-                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                    long ts = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalSeconds;
-                    string url = UpdateManifestUrl + "?t=" + ts;
-                    var req = (HttpWebRequest)WebRequest.Create(url);
-                    req.Method = "GET";
-                    req.Timeout = 10000;
-                    req.ReadWriteTimeout = 10000;
-                    req.UserAgent = "SnowLyrics/" + AppVersion;
-
-                    string json;
-                    using (var resp = (HttpWebResponse)req.GetResponse())
-                    using (var sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                        json = sr.ReadToEnd();
-
-                    var jss = new JavaScriptSerializer { MaxJsonLength = 2 * 1024 * 1024 };
-                    var root = jss.DeserializeObject(json) as Dictionary<string, object>;
-                    if (root == null)
-                    {
-                        info.Error = "更新清单格式无效";
-                        return info;
-                    }
-
-                    string latest = root.ContainsKey("version") ? Convert.ToString(root["version"]).Trim() : "";
-                    if (string.IsNullOrEmpty(latest))
-                    {
-                        info.Error = "更新清单缺少版本号字段";
-                        return info;
-                    }
-
-                    info.LatestVersion = latest.TrimStart('v', 'V');
-                    info.HasUpdate = CompareVersionStrings(info.LatestVersion, AppVersion) > 0;
-                    info.ReleaseDate = root.ContainsKey("date") ? Convert.ToString(root["date"]) : "";
-                    info.SizeText = root.ContainsKey("sizeText") ? Convert.ToString(root["sizeText"]) : "";
-                    info.Sha256 = root.ContainsKey("sha256") ? Convert.ToString(root["sha256"]).Trim() : "";
-                    info.DownloadUrl = root.ContainsKey("downloadUrl") ? Convert.ToString(root["downloadUrl"]).Trim() : "";
-                    info.ReleaseUrl = root.ContainsKey("releaseUrl") ? Convert.ToString(root["releaseUrl"]).Trim() : "";
-
-                    if (root.ContainsKey("changelog"))
-                    {
-                        var clArr = root["changelog"] as object[];
-                        if (clArr != null)
-                        {
-                            var lines = new List<string>();
-                            for (int i = 0; i < clArr.Length; i++)
-                            {
-                                string ln = Convert.ToString(clArr[i] ?? "").Trim();
-                                if (!string.IsNullOrEmpty(ln)) lines.Add("· " + ln);
-                            }
-                            info.Changelog = string.Join("\n", lines);
-                        }
-                        else
-                        {
-                            info.Changelog = Convert.ToString(root["changelog"] ?? "").Trim();
-                        }
-                    }
-
-                    info.Success = true;
-                    return info;
-                }
-                catch (WebException wex)
-                {
-                    var resp = wex.Response as HttpWebResponse;
-                    if (resp != null && resp.StatusCode == HttpStatusCode.NotFound)
-                        info.Error = "线上尚未发布更新清单（请先同步最新版至下载站）";
-                    else
-                        info.Error = "检查更新失败：" + wex.Message;
-                    return info;
-                }
-                catch (Exception ex)
-                {
-                    info.Error = "检查更新失败：" + ex.Message;
-                    return info;
-                }
-            });
-        }
-
-        public Task<Tuple<bool, string>> DownloadAndApplyUpdateAsync(AppUpdateInfo info, Action<int, string> onProgress)
-        {
-            return Task.Run(() =>
-            {
-                if (info == null || string.IsNullOrWhiteSpace(info.DownloadUrl))
-                    return Tuple.Create(false, "未找到有效更新包下载地址");
-
-                string tmpDir = IOPath.Combine(_baseDir, "update_tmp");
-                try
-                {
-                    if (Directory.Exists(tmpDir))
-                        Directory.Delete(tmpDir, true);
-                    Directory.CreateDirectory(tmpDir);
-
-                    string zipPath = IOPath.Combine(tmpDir, "SnowLyrics-update.zip");
-                    string extractDir = IOPath.Combine(tmpDir, "extracted");
-                    Directory.CreateDirectory(extractDir);
-
-                    ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
-                    if (onProgress != null) onProgress(0, "正在连接下载站...");
-
-                    var req = (HttpWebRequest)WebRequest.Create(info.DownloadUrl);
-                    req.Method = "GET";
-                    req.Timeout = 30000;
-                    req.ReadWriteTimeout = 30000;
-                    req.UserAgent = "SnowLyrics/" + AppVersion;
-
-                    using (var resp = (HttpWebResponse)req.GetResponse())
-                    using (var rs = resp.GetResponseStream())
-                    using (var fs = new FileStream(zipPath, FileMode.Create, FileAccess.Write, FileShare.None))
-                    {
-                        long total = resp.ContentLength;
-                        byte[] buf = new byte[65536];
-                        long readSum = 0;
-                        int lastPct = -1;
-                        int n;
-                        while ((n = rs.Read(buf, 0, buf.Length)) > 0)
-                        {
-                            fs.Write(buf, 0, n);
-                            readSum += n;
-                            if (total > 0 && onProgress != null)
-                            {
-                                int pct = (int)Math.Min(92, (readSum * 92L) / total);
-                                if (pct != lastPct)
-                                {
-                                    lastPct = pct;
-                                    onProgress(pct, string.Format("正在下载更新包 ({0:0.0} / {1:0.0} MB)...", readSum / 1048576.0, total / 1048576.0));
-                                }
-                            }
-                        }
-                    }
-
-                    if (!string.IsNullOrWhiteSpace(info.Sha256))
-                    {
-                        if (onProgress != null) onProgress(94, "正在校验 SHA256...");
-                        string actualHex;
-                        using (var sha = SHA256.Create())
-                        using (var fs = File.OpenRead(zipPath))
-                        {
-                            byte[] hash = sha.ComputeHash(fs);
-                            var sb = new StringBuilder(64);
-                            for (int i = 0; i < hash.Length; i++) sb.Append(hash[i].ToString("x2"));
-                            actualHex = sb.ToString();
-                        }
-                        if (!string.Equals(actualHex, info.Sha256.Trim(), StringComparison.OrdinalIgnoreCase))
-                        {
-                            try { File.Delete(zipPath); } catch { }
-                            return Tuple.Create(false, "SHA256 校验失败，已中止更新");
-                        }
-                    }
-
-                    if (onProgress != null) onProgress(97, "正在解压更新包...");
-                    ZipFile.ExtractToDirectory(zipPath, extractDir);
-
-                    string newExe = IOPath.Combine(extractDir, "SnowLyrics.exe");
-                    if (!File.Exists(newExe))
-                        return Tuple.Create(false, "安装包异常：未在解压目录中找到 SnowLyrics.exe");
-
-                    string psPath = IOPath.Combine(tmpDir, "apply-update.ps1");
-                    int pid = Process.GetCurrentProcess().Id;
-                    string psScript =
-                        "param([int]$ParentPid, [string]$SrcDir, [string]$DstDir, [string]$TmpDir)\r\n" +
-                        "$ErrorActionPreference = 'Stop'\r\n" +
-                        "$wait = 0\r\n" +
-                        "while ($wait -lt 60) {\r\n" +
-                        "    $p = Get-Process -Id $ParentPid -ErrorAction SilentlyContinue\r\n" +
-                        "    if (-not $p) { break }\r\n" +
-                        "    Start-Sleep -Milliseconds 250\r\n" +
-                        "    $wait++\r\n" +
-                        "}\r\n" +
-                        "if (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) {\r\n" +
-                        "    Stop-Process -Id $ParentPid -Force -ErrorAction SilentlyContinue\r\n" +
-                        "    Start-Sleep -Milliseconds 400\r\n" +
-                        "}\r\n" +
-                        "$skipTop = @('config.json','cache','webview_data','webview2_data','update_tmp','screenshots','dist','logs')\r\n" +
-                        "$items = Get-ChildItem -Path $SrcDir -Recurse -File\r\n" +
-                        "foreach ($f in $items) {\r\n" +
-                        "    $rel = $f.FullName.Substring($SrcDir.Length).TrimStart('\\','/')\r\n" +
-                        "    $top = ($rel -split '[\\\\/]')[0]\r\n" +
-                        "    if ($skipTop -contains $top.ToLowerInvariant()) { continue }\r\n" +
-                        "    $target = Join-Path $DstDir $rel\r\n" +
-                        "    $parent = Split-Path -Parent $target\r\n" +
-                        "    if (-not (Test-Path $parent)) { New-Item -ItemType Directory -Path $parent -Force | Out-Null }\r\n" +
-                        "    Copy-Item -Path $f.FullName -Destination $target -Force\r\n" +
-                        "}\r\n" +
-                        "$exe = Join-Path $DstDir 'SnowLyrics.exe'\r\n" +
-                        "if (Test-Path $exe) {\r\n" +
-                        "    Start-Process -FilePath $exe -WorkingDirectory $DstDir\r\n" +
-                        "}\r\n" +
-                        "Start-Sleep -Milliseconds 300\r\n" +
-                        "Remove-Item -Path $TmpDir -Recurse -Force -ErrorAction SilentlyContinue\r\n";
-
-                    File.WriteAllText(psPath, psScript, new UTF8Encoding(false));
-
-                    if (onProgress != null) onProgress(100, "准备重启应用新版...");
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = "powershell.exe",
-                        Arguments = string.Format(
-                            "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"{0}\" -ParentPid {1} -SrcDir \"{2}\" -DstDir \"{3}\" -TmpDir \"{4}\"",
-                            psPath, pid, extractDir, _baseDir.TrimEnd('\\'), tmpDir),
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    Process.Start(psi);
-
-                    Dispatcher.BeginInvoke(new Action(() => ExitApplication()));
-                    return Tuple.Create(true, "正在自动重启并应用更新...");
-                }
-                catch (Exception ex)
-                {
-                    return Tuple.Create(false, "应用更新失败：" + ex.Message);
-                }
-            });
-        }
 
         public List<Tuple<double, string>> GetLyricLinesSnapshot()
         {
@@ -4290,8 +2725,98 @@ namespace SnowLyricsApp
 
         public bool HasActiveSong() { return !string.IsNullOrEmpty(_currentTitle); }
 
+        private string NormalizeDisplayMode(string mode)
+        {
+            if (string.IsNullOrWhiteSpace(mode)) return "Stage";
+            string low = mode.Trim().ToLowerInvariant();
+            if (low == "capsule") return "Capsule";
+            if (low == "taskbar") return "Taskbar";
+            return "Stage";
+        }
+
+        public void SetDisplayMode(string mode, bool notify)
+        {
+            string norm = NormalizeDisplayMode(mode);
+            _cfg.DisplayMode = norm;
+            bool taskbar = string.Equals(norm, "Taskbar", StringComparison.OrdinalIgnoreCase);
+
+            if (taskbar)
+            {
+                if (_taskbarHost == null || _taskbarHost.IsDisposed)
+                {
+                    _taskbarHost = new TaskbarLyricsForm(
+                        nextMode => Dispatcher.BeginInvoke(new Action(() => SetDisplayMode(nextMode, true))),
+                        () => Dispatcher.BeginInvoke(new Action(() => TriggerMediaControlAsync("playPause"))),
+                        () => Dispatcher.BeginInvoke(new Action(() => TriggerMediaControlAsync("next"))),
+                        () => Dispatcher.BeginInvoke(new Action(() => OpenSettingsWindow())));
+                }
+                if (_overlayForm != null && !_overlayForm.IsDisposed) _overlayForm.Visible = false;
+                else if (Visibility == Visibility.Visible) Visibility = Visibility.Hidden;
+                UpdateTaskbarOverlayState();
+            }
+            else
+            {
+                if (_taskbarHost != null && !_taskbarHost.IsDisposed && _taskbarHost.Visible)
+                    _taskbarHost.Hide();
+                SetOverlayShown(_lyricsVisible && !_fullscreenYielded);
+            }
+
+            _webFullSyncNeeded = true;
+            ApplyVisualSettings();
+            PushStateToWebSkin(true);
+            SaveConfig();
+            if (_settingsWin != null && _settingsWin.IsVisible)
+                _settingsWin.SyncFromHost();
+            if (notify)
+            {
+                string label = norm == "Capsule" ? "灵动胶囊迷你模式" : (norm == "Taskbar" ? "Windows 任务栏嵌入模式" : "宽屏沉浸舞台模式");
+                ShowToast("已切换至：" + label);
+            }
+        }
+
+        public void CycleDisplayMode()
+        {
+            string cur = NormalizeDisplayMode(_cfg.DisplayMode);
+            string next = cur == "Stage" ? "Capsule" : (cur == "Capsule" ? "Taskbar" : "Stage");
+            SetDisplayMode(next, true);
+        }
+
+        private void UpdateTaskbarOverlayState()
+        {
+            bool isTaskbar = string.Equals(_cfg.DisplayMode, "Taskbar", StringComparison.OrdinalIgnoreCase);
+            if (!isTaskbar)
+            {
+                if (_taskbarHost != null && !_taskbarHost.IsDisposed && _taskbarHost.Visible)
+                    _taskbarHost.Hide();
+                return;
+            }
+            if (_taskbarHost == null || _taskbarHost.IsDisposed)
+            {
+                _taskbarHost = new TaskbarLyricsForm(
+                    nextMode => Dispatcher.BeginInvoke(new Action(() => SetDisplayMode(nextMode, true))),
+                    () => Dispatcher.BeginInvoke(new Action(() => TriggerMediaControlAsync("playPause"))),
+                    () => Dispatcher.BeginInvoke(new Action(() => TriggerMediaControlAsync("next"))),
+                    () => Dispatcher.BeginInvoke(new Action(() => OpenSettingsWindow())));
+            }
+            bool shouldShow = _lyricsVisible && !_fullscreenYielded && !_isAutoFaded;
+            double sweep = 1.0;
+            if (_lyrics.Count > 0 && _currentIndex >= 0 && _currentIndex < _lyrics.Count)
+            {
+                double nowSec = Math.Max(0.0, GetPlaybackSeconds() + _timeOffset);
+                sweep = ComputeLineProgress(_lyrics[_currentIndex], _currentIndex, nowSec);
+            }
+            _taskbarHost.UpdateState(_curLineText, sweep, _isPlaying, shouldShow);
+        }
+
         private void SetOverlayShown(bool show)
         {
+            if (string.Equals(_cfg.DisplayMode, "Taskbar", StringComparison.OrdinalIgnoreCase))
+            {
+                if (_overlayForm != null && !_overlayForm.IsDisposed) _overlayForm.Visible = false;
+                else if (Visibility == Visibility.Visible) Visibility = Visibility.Hidden;
+                UpdateTaskbarOverlayState();
+                return;
+            }
             if (_overlayForm != null && !_overlayForm.IsDisposed)
             {
                 _overlayForm.Visible = show;
@@ -4453,6 +2978,26 @@ namespace SnowLyricsApp
                 catch { }
                 handled = true;
             }
+            else if ((uint)msg == Win32Helper.WM_TOGGLE_LOCK)
+            {
+                ApplyLockState(!_cfg.Locked, true);
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_OFFSET_MINUS)
+            {
+                AdjustOffset(-0.5);
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_OFFSET_PLUS)
+            {
+                AdjustOffset(0.5);
+                handled = true;
+            }
+            else if ((uint)msg == Win32Helper.WM_CYCLE_MODE)
+            {
+                CycleDisplayMode();
+                handled = true;
+            }
             else if (msg == Win32Helper.WM_HOTKEY)
             {
                 int id = wParam.ToInt32();
@@ -4461,6 +3006,7 @@ namespace SnowLyricsApp
                 else if (id == Win32Helper.HK_OFFSET_MINUS) { AdjustOffset(-0.5); handled = true; }
                 else if (id == Win32Helper.HK_OFFSET_PLUS) { AdjustOffset(0.5); handled = true; }
                 else if (id == Win32Helper.HK_ALIGN_LINE) { AlignToNearestLine(); handled = true; }
+                else if (id == Win32Helper.HK_CYCLE_MODE) { CycleDisplayMode(); handled = true; }
             }
             return IntPtr.Zero;
         }
@@ -4613,6 +3159,12 @@ namespace SnowLyricsApp
             if (_skinReloadTimer != null) _skinReloadTimer.Stop();
             UnhookCurrentSmtcSession();
             AudioPeakHelper.Shutdown();
+            WasapiSpectrumEngine.Shutdown();
+            if (_taskbarHost != null && !_taskbarHost.IsDisposed)
+            {
+                try { _taskbarHost.Close(); _taskbarHost.Dispose(); } catch { }
+                _taskbarHost = null;
+            }
             if (_uiaProbe != null) _uiaProbe.Dispose();
             if (_fetchCts != null) { try { _fetchCts.Cancel(); _fetchCts.Dispose(); } catch { } }
             if (_skinWatcher != null)
@@ -4633,6 +3185,7 @@ namespace SnowLyricsApp
                 Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_MINUS);
             Win32Helper.UnregisterHotKey(h, Win32Helper.HK_ALIGN_LINE);
                 Win32Helper.UnregisterHotKey(h, Win32Helper.HK_OFFSET_PLUS);
+                Win32Helper.UnregisterHotKey(h, Win32Helper.HK_CYCLE_MODE);
             }
             if (_hwndSource != null) _hwndSource.RemoveHook(WndProc);
 
@@ -4780,6 +3333,11 @@ namespace SnowLyricsApp
             if (_isAutoFaded)
             {
                 _tempAltUnlock = false;
+                if (_lockedHoverFadeActive)
+                {
+                    _lockedHoverFadeActive = false;
+                    PushStateToWebSkin(true);
+                }
                 SetEffectiveClickThrough(true);
                 PushHoverState(false);
                 return;
@@ -4796,9 +3354,32 @@ namespace SnowLyricsApp
                         _tempAltUnlock = false;
                         PushStateToWebSkin(true);
                     }
+                    bool nextHoverFade = false;
+                    if (_cfg.HoverFadeWhenLocked && _webReady && _hasStageBounds && _overlayForm != null && !_overlayForm.IsDisposed)
+                    {
+                        Win32Helper.POINT ptFade;
+                        if (Win32Helper.GetCursorPos(out ptFade))
+                        {
+                            UpdateDpiScale();
+                            double fx = (ptFade.X - _overlayForm.Left) / _dpiScale;
+                            double fy = (ptFade.Y - _overlayForm.Top) / _dpiScale;
+                            nextHoverFade = fx >= (_stageLeft - 14) && fx <= (_stageRight + 14)
+                                         && fy >= (_stageTop - 10) && fy <= (_stageBottom + 16);
+                        }
+                    }
+                    if (nextHoverFade != _lockedHoverFadeActive)
+                    {
+                        _lockedHoverFadeActive = nextHoverFade;
+                        PushStateToWebSkin(true);
+                    }
                     SetEffectiveClickThrough(true);
                     PushHoverState(false);
                     return;
+                }
+                if (_lockedHoverFadeActive)
+                {
+                    _lockedHoverFadeActive = false;
+                    PushStateToWebSkin(true);
                 }
                 if (!_webReady || !_hasStageBounds || _overlayForm == null || _overlayForm.IsDisposed)
                 {
@@ -4822,6 +3403,11 @@ namespace SnowLyricsApp
                 return;
             }
 
+            if (_lockedHoverFadeActive)
+            {
+                _lockedHoverFadeActive = false;
+                PushStateToWebSkin(true);
+            }
             _tempAltUnlock = false;
             if (!_webReady || !_hasStageBounds || _overlayForm == null || _overlayForm.IsDisposed)
             {
@@ -4849,6 +3435,7 @@ namespace SnowLyricsApp
         {
             _cfg.Locked = locked;
             _tempAltUnlock = false;
+            _lockedHoverFadeActive = false;
             _effectiveClickThrough = null;
             if (locked) PushHoverState(false);
             SetEffectiveClickThrough(locked);
@@ -4975,9 +3562,22 @@ namespace SnowLyricsApp
 
         private void UpdateLyricRender()
         {
-            // Adaptive frame rate & WebView2 memory target: 60fps during active playback, low-power 120ms when idle/paused/faded
+            // Adaptive frame rate & low-power sleep: 60fps playing, 120ms paused, 350ms deep sleep after 60s pause
             bool activeRender = _isPlaying && _lyricsVisible && !_fullscreenYielded && !_isAutoFaded;
-            int targetMs = activeRender ? 16 : 120;
+            bool settingsVisible = (_settingsWin != null && _settingsWin.IsVisible);
+            bool wantSleep = !_isPlaying && !_isHovering && !settingsVisible && _pausedSince != DateTime.MinValue
+                             && (DateTime.UtcNow - _pausedSince).TotalSeconds >= 60.0;
+            if (wantSleep != _lowPowerSleeping)
+            {
+                _lowPowerSleeping = wantSleep;
+                if (_smtcTimer != null) _smtcTimer.Interval = TimeSpan.FromMilliseconds(wantSleep ? 400 : 80);
+                if (_wallpaperTimer != null)
+                {
+                    if (wantSleep) _wallpaperTimer.Stop();
+                    else _wallpaperTimer.Start();
+                }
+            }
+            int targetMs = activeRender ? 16 : (wantSleep ? 350 : 120);
             if (_renderTimer != null && (int)_renderTimer.Interval.TotalMilliseconds != targetMs)
                 _renderTimer.Interval = TimeSpan.FromMilliseconds(targetMs);
             if (_uiaProbe != null)
@@ -4999,7 +3599,7 @@ namespace SnowLyricsApp
                 }
             }
 
-            // Fullscreen Game / Video Auto-Yield (throttled every 400ms)
+            // Fullscreen Game / Video Auto-Yield (throttled every 400ms, respects whitelist)
             if ((DateTime.UtcNow - _lastFullscreenCheckUtc).TotalMilliseconds >= 400)
             {
                 _lastFullscreenCheckUtc = DateTime.UtcNow;
@@ -5008,7 +3608,7 @@ namespace SnowLyricsApp
                     IntPtr lyricsHwnd = (_overlayForm != null && !_overlayForm.IsDisposed)
                         ? _overlayForm.Handle
                         : new WindowInteropHelper(this).Handle;
-                    bool full = _cfg.AutoHideFullscreen && Win32Helper.IsForegroundAppFullscreen(_ownPid, lyricsHwnd);
+                    bool full = _cfg.AutoHideFullscreen && Win32Helper.IsForegroundAppFullscreen(_ownPid, lyricsHwnd, _cfg.FullscreenWhitelist);
                     if (full && _lyricsVisible && !_fullscreenYielded)
                     {
                         _fullscreenYielded = true;
@@ -5204,6 +3804,7 @@ namespace SnowLyricsApp
                 double progress = ComputeLineProgress(line, idx, nowSec);
                 SetSweepProgress(progress);
             }
+            UpdateTaskbarOverlayState();
             PushStateToWebSkin(false);
         }
 
@@ -5462,6 +4063,8 @@ namespace SnowLyricsApp
             {
                 byte[] bytes = await _foliaStage.FetchCoverBytesAsync(coverUrl);
                 if (bytes == null || bytes.Length == 0) return;
+                if (string.Equals(songId, _currentSongId, StringComparison.Ordinal))
+                    _currentCoverBytes = bytes;
                 var result = await Task.Run(() => Tuple.Create(ComputeAlbumPaletteFromBytes(bytes), MakeCoverThumbnailDataUri(bytes)));
                 ApplyAlbumPalette(songId, result.Item1, result.Item2);
             }
@@ -5486,6 +4089,8 @@ namespace SnowLyricsApp
                         reader.ReadBytes(bytes);
                     }
 
+                    if (string.Equals(songId, _currentSongId, StringComparison.Ordinal))
+                        _currentCoverBytes = bytes;
                     var result = await Task.Run(() => Tuple.Create(ComputeAlbumPaletteFromBytes(bytes), MakeCoverThumbnailDataUri(bytes)));
                     ApplyAlbumPalette(songId, result.Item1, result.Item2);
                 }
@@ -5526,6 +4131,7 @@ namespace SnowLyricsApp
             _currentSongId = songId;
             _currentTitle = title;
             _currentArtist = artist;
+            _currentDurationSec = durationSec > 0.0 ? durationSec : 0.0;
             _lyrics = new List<LyricLine>();
             _isDuetSong = false;
             _currentRawLyrics = null;
@@ -5582,6 +4188,7 @@ namespace SnowLyricsApp
             _albumSongId = "";
             _stageCoverSongId = "";
             _currentCoverDataUri = "";
+            _currentCoverBytes = null;
             _albumOnHex = "";
             _albumEndHex = "";
             _albumGlowHex = "";
@@ -5638,6 +4245,7 @@ namespace SnowLyricsApp
                 }
                 else
                 {
+                    if (snap.DurationMs > 1000) _currentDurationSec = snap.DurationMs / 1000.0;
                     if (!_albumHasColors && _stageCoverSongId != songId && !string.IsNullOrEmpty(snap.CoverUrl))
                     {
                         _stageCoverSongId = songId;
@@ -5795,6 +4403,7 @@ namespace SnowLyricsApp
                 }
                 else
                 {
+                    if (smtcEnd > 1.0) _currentDurationSec = smtcEnd;
                     if (!_albumHasColors && _albumSongId != songId && props.Thumbnail != null)
                     {
                         _albumSongId = songId;
@@ -6217,6 +4826,9 @@ namespace SnowLyricsApp
                         _cfg.Shadow3dStyle = norm3d;
                         _cfg.Enable3dCastShadow = !string.Equals(norm3d, "Off", StringComparison.OrdinalIgnoreCase);
                         if (_cfg.Shadow3dDepth < 0.15) _cfg.Shadow3dDepth = 1.0;
+                        if (_cfg.FullscreenWhitelist == null) _cfg.FullscreenWhitelist = "Code,devenv,chrome,msedge,firefox,Folia";
+                        if (string.IsNullOrWhiteSpace(_cfg.LightBgPresetName)) _cfg.LightBgPresetName = "浅色壁纸描边";
+                        if (string.IsNullOrWhiteSpace(_cfg.DarkBgPresetName)) _cfg.DarkBgPresetName = "雪夜冰晶渐变";
                         _cfg.ParticleStyle = NormalizeParticleStyle(_cfg.ParticleStyle);
                         if (_cfg.SubFontScale < 0.25) _cfg.SubFontScale = 0.48;
                         if (_cfg.LineGapScale < 0.30) _cfg.LineGapScale = 1.0;
@@ -6225,6 +4837,8 @@ namespace SnowLyricsApp
                         if (string.IsNullOrWhiteSpace(_cfg.HotkeyOffsetMinus)) _cfg.HotkeyOffsetMinus = "Ctrl+Alt+Left";
                         if (string.IsNullOrWhiteSpace(_cfg.HotkeyOffsetPlus)) _cfg.HotkeyOffsetPlus = "Ctrl+Alt+Right";
                         if (string.IsNullOrWhiteSpace(_cfg.HotkeyAlignLine)) _cfg.HotkeyAlignLine = "Ctrl+Alt+Enter";
+                        if (string.IsNullOrWhiteSpace(_cfg.HotkeyCycleDisplayMode)) _cfg.HotkeyCycleDisplayMode = "Ctrl+Alt+M";
+                        _cfg.DisplayMode = NormalizeDisplayMode(_cfg.DisplayMode);
                     }
                     catch (Exception ex)
                     {
@@ -6446,6 +5060,10 @@ namespace SnowLyricsApp
             bool cmdShow = args != null && args.Any(a => string.Equals(a, "--show", StringComparison.OrdinalIgnoreCase));
             bool cmdHide = args != null && args.Any(a => string.Equals(a, "--hide", StringComparison.OrdinalIgnoreCase));
             bool cmdQuit = args != null && args.Any(a => string.Equals(a, "--quit", StringComparison.OrdinalIgnoreCase));
+            bool cmdToggleLock = args != null && args.Any(a => string.Equals(a, "--toggle-lock", StringComparison.OrdinalIgnoreCase));
+            bool cmdOffsetMinus = args != null && args.Any(a => string.Equals(a, "--offset-minus", StringComparison.OrdinalIgnoreCase));
+            bool cmdOffsetPlus = args != null && args.Any(a => string.Equals(a, "--offset-plus", StringComparison.OrdinalIgnoreCase));
+            bool cmdCycleMode = args != null && args.Any(a => string.Equals(a, "--cycle-mode", StringComparison.OrdinalIgnoreCase));
             string cmdPreset = null;
             if (args != null)
             {
@@ -6471,11 +5089,15 @@ namespace SnowLyricsApp
                 return;
             }
 
-            if (cmdToggle || cmdShow || cmdHide || cmdQuit)
+            if (cmdToggle || cmdShow || cmdHide || cmdQuit || cmdToggleLock || cmdOffsetMinus || cmdOffsetPlus || cmdCycleMode)
             {
                 uint msg = cmdQuit ? Win32Helper.WM_QUIT_APP
                     : cmdShow ? Win32Helper.WM_SHOW_LYRICS
                     : cmdHide ? Win32Helper.WM_HIDE_LYRICS
+                    : cmdToggleLock ? Win32Helper.WM_TOGGLE_LOCK
+                    : cmdOffsetMinus ? Win32Helper.WM_OFFSET_MINUS
+                    : cmdOffsetPlus ? Win32Helper.WM_OFFSET_PLUS
+                    : cmdCycleMode ? Win32Helper.WM_CYCLE_MODE
                     : Win32Helper.WM_TOGGLE_VISIBLE;
                 Win32Helper.PostMessage(Win32Helper.HWND_BROADCAST, msg, IntPtr.Zero, IntPtr.Zero);
                 return;

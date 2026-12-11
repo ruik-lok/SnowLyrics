@@ -23,6 +23,11 @@ namespace SnowLyricsApp
                 _host.SetLockPublic(v);
                 UpdateSummaryAside();
             });
+            _chkHoverFadeLocked = MakeFullSwitchRow("锁定态鼠标靠近自动渐隐", "鼠标滑过已锁定的歌词区域时降至 12% 透明避免遮挡视线，移开即恢复", v =>
+            {
+                _host.Config.HoverFadeWhenLocked = v;
+                _host.ApplyAndSaveFromSettings(null);
+            });
             _chkTopmost = MakeFullSwitchRow("歌词窗口始终置顶", "保持浮在其他普通窗口上方", v =>
             {
                 _host.Config.Topmost = v;
@@ -31,15 +36,65 @@ namespace SnowLyricsApp
             });
             _chkAntiWinD = MakeFullSwitchRow("防 Win+D 最小化", "按下显示桌面快捷键时依然保留雪夜歌词", v => { _host.Config.PreventWinDHide = v; _host.ApplyAndSaveFromSettings(null); });
             _chkFullscreenYield = MakeFullSwitchRow("全屏游戏 / 全屏看剧自动避让", "检测到前台独占全屏应用时自动隐藏，退回桌面自动恢复", v => { _host.Config.AutoHideFullscreen = v; _host.ApplyAndSaveFromSettings(null); });
+
+            var wlRow = new Grid { Margin = new Thickness(0, 6, 0, 6) };
+            wlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(176) });
+            wlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            wlRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var wlLblStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var wlTitle = new TextBlock { Text = "全屏放行白名单", FontSize = 12.5, FontWeight = FontWeights.Medium };
+            wlTitle.SetResourceReference(TextBlock.ForegroundProperty, "InkBrush");
+            var wlSub = new TextBlock { Text = "进程名逗号分隔（不隐藏）", FontSize = 11 };
+            wlSub.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            wlLblStack.Children.Add(wlTitle);
+            wlLblStack.Children.Add(wlSub);
+            wlRow.Children.Add(wlLblStack);
+
+            _txtFullscreenWhitelist = new TextBox
+            {
+                Text = _host.Config.FullscreenWhitelist ?? "",
+                FontFamily = new MediaFontFamily("Consolas"),
+                FontSize = 11.5,
+                Padding = new Thickness(9, 6, 9, 6),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "填写无需自动隐藏的进程名，英文逗号分隔，失焦或回车保存"
+            };
+            _txtFullscreenWhitelist.SetResourceReference(TextBox.BackgroundProperty, "Paper2Brush");
+            _txtFullscreenWhitelist.SetResourceReference(TextBox.ForegroundProperty, "InkBrush");
+            _txtFullscreenWhitelist.SetResourceReference(TextBox.BorderBrushProperty, "LineStrongBrush");
+            Action commitWhitelist = () =>
+            {
+                string nextWl = (_txtFullscreenWhitelist.Text ?? "").Trim();
+                if (!string.Equals(nextWl, _host.Config.FullscreenWhitelist ?? "", StringComparison.Ordinal))
+                {
+                    _host.Config.FullscreenWhitelist = nextWl;
+                    _host.ApplyAndSaveFromSettings("已更新全屏放行白名单");
+                }
+            };
+            _txtFullscreenWhitelist.LostFocus += (s, e) => commitWhitelist();
+            _txtFullscreenWhitelist.KeyDown += (s, e) =>
+            {
+                if (e.Key == Key.Enter)
+                {
+                    commitWhitelist();
+                    Keyboard.ClearFocus();
+                }
+            };
+            Grid.SetColumn(_txtFullscreenWhitelist, 2);
+            wlRow.Children.Add(_txtFullscreenWhitelist);
+
             _chkStartup = MakeFullSwitchRow("开机自动启动", "登录 Windows 时自动启动 SnowLyrics（不占用 C 盘）", v => _host.SetStartupEnabledPublic(v));
 
             card1Body.Children.Add(_chkLock);
+            card1Body.Children.Add(MakeRowDivider());
+            card1Body.Children.Add(_chkHoverFadeLocked);
             card1Body.Children.Add(MakeRowDivider());
             card1Body.Children.Add(_chkTopmost);
             card1Body.Children.Add(MakeRowDivider());
             card1Body.Children.Add(_chkAntiWinD);
             card1Body.Children.Add(MakeRowDivider());
             card1Body.Children.Add(_chkFullscreenYield);
+            card1Body.Children.Add(wlRow);
             card1Body.Children.Add(MakeRowDivider());
             card1Body.Children.Add(_chkStartup);
             var btnCenterCur = new Button { Content = "当前屏居中", Style = (Style)FindResource("SubtleGhostButtonStyle") };
@@ -229,6 +284,63 @@ namespace SnowLyricsApp
             if (_host != null && _host.CachedUpdateInfo != null && _host.CachedUpdateInfo.Success)
                 ApplyUpdateInfoToUi(_host.CachedUpdateInfo);
 
+            var diagBorder = new Border
+            {
+                CornerRadius = new CornerRadius(9),
+                BorderThickness = new Thickness(1),
+                Padding = new Thickness(11, 7, 11, 7),
+                Margin = new Thickness(0, 12, 0, 0)
+            };
+            diagBorder.SetResourceReference(Border.BackgroundProperty, "Paper2Brush");
+            diagBorder.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
+
+            var diagGrid = new Grid();
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            diagGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var diagTag = new TextBlock
+            {
+                Text = "运行诊断",
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            diagTag.SetResourceReference(TextBlock.ForegroundProperty, "Ink2Brush");
+            diagGrid.Children.Add(diagTag);
+
+            _lblHealthSummary = new TextBlock
+            {
+                Text = _host != null ? _host.GetRuntimeHealthSummary() : "",
+                FontFamily = new MediaFontFamily("Consolas, Microsoft YaHei UI"),
+                FontSize = 11.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _lblHealthSummary.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            Grid.SetColumn(_lblHealthSummary, 2);
+            diagGrid.Children.Add(_lblHealthSummary);
+
+            var btnRefreshDiag = new Button
+            {
+                Content = "刷新",
+                Style = (Style)FindResource("SubtleGhostButtonStyle"),
+                Padding = new Thickness(10, 3, 10, 3),
+                FontSize = 11
+            };
+            btnRefreshDiag.Click += (s, e) =>
+            {
+                if (_lblHealthSummary != null && _host != null)
+                    _lblHealthSummary.Text = _host.GetRuntimeHealthSummary();
+            };
+            Grid.SetColumn(btnRefreshDiag, 4);
+            diagGrid.Children.Add(btnRefreshDiag);
+
+            diagBorder.Child = diagGrid;
+            updateBody.Children.Add(diagBorder);
+
             panel.Children.Add(MakeSectionCard("软件版本与在线更新", "自动比对线上版本、校验 SHA256 并无缝热替换升级", updateBody, null, true, true, "sun"));
 
             // ==================== Card 2: Global Shortcuts ====================
@@ -250,6 +362,8 @@ namespace SnowLyricsApp
             card2Body.Children.Add(MakeEditableShortcutRow("OffsetPlus", "歌词时间延后 0.5 秒"));
             card2Body.Children.Add(MakeRowDivider());
             card2Body.Children.Add(MakeEditableShortcutRow("AlignLine", "对齐到当前最近的一句歌词"));
+            card2Body.Children.Add(MakeRowDivider());
+            card2Body.Children.Add(MakeEditableShortcutRow("CycleDisplayMode", "切换显示形态（宽屏 / 胶囊 / 任务栏）"));
             card2Body.Children.Add(MakeRowDivider());
             card2Body.Children.Add(MakeShortcutRow("鼠标滚轮", "悬停歌词上滚动直接缩放字号", "解锁态"));
             card2Body.Children.Add(MakeRowDivider());

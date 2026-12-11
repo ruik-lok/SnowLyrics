@@ -183,6 +183,34 @@ export function activate(folium) {
                     keywords: ['snowlyrics', 'preset', '预设', '黑胶', '频谱'],
                     run: () => folium.rpc.call('preset', '黑胶频谱流光').then(() => folium.ui?.toast?.('已切换预设：黑胶频谱流光')).catch(() => {}),
                 },
+                {
+                    id: 'toggle-lock',
+                    label: t('雪夜歌词：锁定 / 解锁点击穿透', 'SnowLyrics: Toggle Lock / Click-through'),
+                    description: t('切换雪夜桌面歌词鼠标点击穿透锁定状态', 'Toggle SnowLyrics desktop overlay click-through lock'),
+                    keywords: ['snowlyrics', '雪夜', '锁定', '穿透', 'lock'],
+                    run: () => runBridgeAction(folium, 'togglelock'),
+                },
+                {
+                    id: 'cycle-mode',
+                    label: t('雪夜歌词：切换显示形态（宽屏/胶囊/任务栏）', 'SnowLyrics: Cycle Display Mode'),
+                    description: t('在宽屏舞台、灵动胶囊与任务栏嵌入形态间循环切换', 'Cycle between Stage, Capsule, and Taskbar display modes'),
+                    keywords: ['snowlyrics', '雪夜', '形态', '胶囊', '任务栏', 'mode'],
+                    run: () => runBridgeAction(folium, 'cyclemode'),
+                },
+                {
+                    id: 'offset-minus',
+                    label: t('雪夜歌词：时间提前 0.5 秒', 'SnowLyrics: Offset -0.5s'),
+                    description: t('将当前歌曲桌面歌词提前 0.5 秒显示', 'Shift SnowLyrics timing earlier by 0.5s'),
+                    keywords: ['snowlyrics', '雪夜', '提前', '校偏', 'offset'],
+                    run: () => runBridgeAction(folium, 'offsetminus'),
+                },
+                {
+                    id: 'offset-plus',
+                    label: t('雪夜歌词：时间延后 0.5 秒', 'SnowLyrics: Offset +0.5s'),
+                    description: t('将当前歌曲桌面歌词延后 0.5 秒显示', 'Shift SnowLyrics timing later by 0.5s'),
+                    keywords: ['snowlyrics', '雪夜', '延后', '校偏', 'offset'],
+                    run: () => runBridgeAction(folium, 'offsetplus'),
+                },
             ];
             for (const cmd of cmds) {
                 disposers.push(folium.registries.commands.register(cmd));

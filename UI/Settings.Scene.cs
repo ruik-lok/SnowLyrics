@@ -119,7 +119,72 @@ namespace SnowLyricsApp
             senseGrid.Children.Add(lumaTrack);
 
             senseCard.Child = senseGrid;
-            wallBody.Children.Add(MakeFormRow("背景感知", senseCard, 2));
+            wallBody.Children.Add(MakeFormRow("背景感知", senseCard, 6));
+
+            wallBody.Children.Add(MakeRowDivider());
+            _chkAutoPresetLuma = MakeFullSwitchRow(
+                "按壁纸明暗自动切换预设",
+                "检测到浅色壁纸（亮度 ≥58%）或深色壁纸（亮度 ≤44%）时自动切换对应预设方案",
+                v =>
+                {
+                    _host.Config.AutoSwitchPresetByLuma = v;
+                    _host.ApplyAndSaveFromSettings(v ? "已开启明暗自动切预设" : "已关闭明暗自动切预设");
+                    if (v) _host.TriggerBackdropSampleAsync(true);
+                });
+            wallBody.Children.Add(_chkAutoPresetLuma);
+
+            var presetPairGrid = new Grid { Margin = new Thickness(0, 4, 0, 2) };
+            presetPairGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            presetPairGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            presetPairGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var lightStack = new StackPanel();
+            var lblLight = new TextBlock { Text = "浅色壁纸时使用", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            lblLight.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            _cmbLightPreset = new ComboBox { Height = 30, FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+            _cmbLightPreset.SetResourceReference(ComboBox.ForegroundProperty, "InkBrush");
+            _cmbLightPreset.SetResourceReference(ComboBox.BackgroundProperty, "Paper2Brush");
+            _cmbLightPreset.SetResourceReference(ComboBox.BorderBrushProperty, "LineStrongBrush");
+            _cmbLightPreset.SelectionChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                string sel = _cmbLightPreset.SelectedItem as string;
+                if (!string.IsNullOrEmpty(sel))
+                {
+                    _host.Config.LightBgPresetName = sel;
+                    _host.ApplyAndSaveFromSettings(null);
+                    if (_host.Config.AutoSwitchPresetByLuma) _host.TriggerBackdropSampleAsync(true);
+                }
+            };
+            lightStack.Children.Add(lblLight);
+            lightStack.Children.Add(_cmbLightPreset);
+            Grid.SetColumn(lightStack, 0);
+            presetPairGrid.Children.Add(lightStack);
+
+            var darkStack = new StackPanel();
+            var lblDark = new TextBlock { Text = "深色壁纸时使用", FontSize = 11.5, Margin = new Thickness(0, 0, 0, 4) };
+            lblDark.SetResourceReference(TextBlock.ForegroundProperty, "Ink3Brush");
+            _cmbDarkPreset = new ComboBox { Height = 30, FontSize = 12, Padding = new Thickness(8, 3, 8, 3) };
+            _cmbDarkPreset.SetResourceReference(ComboBox.ForegroundProperty, "InkBrush");
+            _cmbDarkPreset.SetResourceReference(ComboBox.BackgroundProperty, "Paper2Brush");
+            _cmbDarkPreset.SetResourceReference(ComboBox.BorderBrushProperty, "LineStrongBrush");
+            _cmbDarkPreset.SelectionChanged += (s, e) =>
+            {
+                if (_suppressEvents) return;
+                string sel = _cmbDarkPreset.SelectedItem as string;
+                if (!string.IsNullOrEmpty(sel))
+                {
+                    _host.Config.DarkBgPresetName = sel;
+                    _host.ApplyAndSaveFromSettings(null);
+                    if (_host.Config.AutoSwitchPresetByLuma) _host.TriggerBackdropSampleAsync(true);
+                }
+            };
+            darkStack.Children.Add(lblDark);
+            darkStack.Children.Add(_cmbDarkPreset);
+            Grid.SetColumn(darkStack, 2);
+            presetPairGrid.Children.Add(darkStack);
+
+            wallBody.Children.Add(MakeFormRow("明暗方案映射", presetPairGrid, 2));
 
             bool wallEnabledInit = !string.Equals(_host.Config.WallpaperAdaptMode ?? "Off", "Off", StringComparison.OrdinalIgnoreCase);
             if (wallEnabledInit) _lastNonOffAdaptMode = _host.Config.WallpaperAdaptMode;
@@ -438,6 +503,28 @@ namespace SnowLyricsApp
                 _preview3dRot.Angle = cfg.TiltZ;
                 _preview3dScale.ScaleX = Math.Max(0.74, 1.0 - Math.Abs(cfg.TiltY) * 0.005);
                 _preview3dScale.ScaleY = Math.Max(0.78, 1.0 - Math.Abs(cfg.TiltX) * 0.006);
+            }
+        }
+
+        private void RefreshLumaPresetCombos()
+        {
+            if (_host == null || (_cmbLightPreset == null && _cmbDarkPreset == null)) return;
+            var names = _host.GetSavedPresetNames();
+            if (_cmbLightPreset != null)
+            {
+                _cmbLightPreset.Items.Clear();
+                for (int i = 0; i < names.Count; i++) _cmbLightPreset.Items.Add(names[i]);
+                string curLight = _host.Config.LightBgPresetName ?? "浅色壁纸描边";
+                if (names.Contains(curLight)) _cmbLightPreset.SelectedItem = curLight;
+                else if (names.Count > 0) _cmbLightPreset.SelectedIndex = 0;
+            }
+            if (_cmbDarkPreset != null)
+            {
+                _cmbDarkPreset.Items.Clear();
+                for (int i = 0; i < names.Count; i++) _cmbDarkPreset.Items.Add(names[i]);
+                string curDark = _host.Config.DarkBgPresetName ?? "雪夜冰晶渐变";
+                if (names.Contains(curDark)) _cmbDarkPreset.SelectedItem = curDark;
+                else if (names.Count > 0) _cmbDarkPreset.SelectedIndex = 0;
             }
         }
     }

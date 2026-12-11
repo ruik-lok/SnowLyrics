@@ -20,6 +20,19 @@ namespace SnowLyricsApp
 
             // ==================== Card 1: Layout, Motion & Display Switches ====================
             var card1Body = new StackPanel();
+            var modeItems = new List<Tuple<string, string>>
+            {
+                Tuple.Create("宽屏舞台", "Stage"),
+                Tuple.Create("灵动胶囊", "Capsule"),
+                Tuple.Create("任务栏嵌入", "Taskbar")
+            };
+            var segMode = MakeSegmentedControl(modeItems, "DisplayModeGroup", _displayModeRadios, m =>
+            {
+                _host.SetDisplayMode(m, true);
+                UpdateSummaryAside();
+            });
+            card1Body.Children.Add(MakeFormRow("显示形态", segMode, 10));
+
             var layoutItems = new List<Tuple<string, string>>
             {
                 Tuple.Create("单行极简", "Single"),
@@ -140,11 +153,16 @@ namespace SnowLyricsApp
                 _host.ApplyAndSaveFromSettings(null);
                 UpdateSummaryAside();
             });
-            _chkSpectrumBar = MakeSwitchRow("极简流光频谱细条", v =>
+            _chkSpectrumBar = MakeSwitchRow("WASAPI 24段流光频谱", v =>
             {
                 _host.Config.EnableSpectrumBar = v;
                 _host.ApplyAndSaveFromSettings(null);
                 UpdateSummaryAside();
+            });
+            _chkShowProgressLine = MakeSwitchRow("1.5px 极细播放进度发丝线", v =>
+            {
+                _host.Config.ShowProgressLine = v;
+                _host.ApplyAndSaveFromSettings(null);
             });
             rightCol.Children.Add(_chkPrev);
             rightCol.Children.Add(_chkTrans);
@@ -152,6 +170,7 @@ namespace SnowLyricsApp
             rightCol.Children.Add(_chkAutoHide);
             rightCol.Children.Add(_chkCoverVinyl);
             rightCol.Children.Add(_chkSpectrumBar);
+            rightCol.Children.Add(_chkShowProgressLine);
             Grid.SetColumn(rightCol, 2);
             toggleGrid.Children.Add(rightCol);
 

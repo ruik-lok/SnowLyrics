@@ -76,6 +76,7 @@ namespace SnowLyricsApp
         public const int HK_OFFSET_MINUS = 9003;
         public const int HK_OFFSET_PLUS = 9004;
         public const int HK_ALIGN_LINE = 9005;
+        public const int HK_CYCLE_MODE = 9006;
 
         [DllImport("user32.dll")]
         public static extern int GetWindowLong(IntPtr hwnd, int index);
@@ -169,6 +170,10 @@ namespace SnowLyricsApp
         public static readonly uint WM_HIDE_LYRICS = RegisterWindowMessage("SnowLyrics_Hide_v1");
         public static readonly uint WM_QUIT_APP = RegisterWindowMessage("SnowLyrics_Quit_v1");
         public static readonly uint WM_APPLY_PRESET = RegisterWindowMessage("SnowLyrics_ApplyPreset_Msg");
+        public static readonly uint WM_TOGGLE_LOCK = RegisterWindowMessage("SnowLyrics_ToggleLock_v1");
+        public static readonly uint WM_OFFSET_MINUS = RegisterWindowMessage("SnowLyrics_OffsetMinus_v1");
+        public static readonly uint WM_OFFSET_PLUS = RegisterWindowMessage("SnowLyrics_OffsetPlus_v1");
+        public static readonly uint WM_CYCLE_MODE = RegisterWindowMessage("SnowLyrics_CycleMode_v1");
 
         [DllImport("user32.dll")]
         public static extern bool SetLayeredWindowAttributes(IntPtr hwnd, uint crKey, byte bAlpha, uint dwFlags);
@@ -294,7 +299,7 @@ namespace SnowLyricsApp
         public const uint PW_RENDERFULLCONTENT = 0x00000002;
         public const int SRCCOPY = 0x00CC0020;
 
-        public static bool IsForegroundAppFullscreen(uint ownPid, IntPtr lyricsHwnd)
+        public static bool IsForegroundAppFullscreen(uint ownPid, IntPtr lyricsHwnd, string whitelistCsv = null)
         {
             try
             {
@@ -304,6 +309,30 @@ namespace SnowLyricsApp
                 GetWindowThreadProcessId(fg, out pid);
                 if (pid == 0 || pid == ownPid) return false;
                 if (!IsWindowVisible(fg) || IsIconic(fg)) return false;
+
+                if (!string.IsNullOrWhiteSpace(whitelistCsv))
+                {
+                    try
+                    {
+                        using (var proc = Process.GetProcessById((int)pid))
+                        {
+                            string pName = proc.ProcessName ?? "";
+                            if (!string.IsNullOrEmpty(pName))
+                            {
+                                string[] parts = whitelistCsv.Split(new[] { ',', ';', '，', '；' }, StringSplitOptions.RemoveEmptyEntries);
+                                for (int i = 0; i < parts.Length; i++)
+                                {
+                                    string w = parts[i].Trim();
+                                    if (w.EndsWith(".exe", StringComparison.OrdinalIgnoreCase))
+                                        w = w.Substring(0, w.Length - 4);
+                                    if (!string.IsNullOrEmpty(w) && string.Equals(pName, w, StringComparison.OrdinalIgnoreCase))
+                                        return false;
+                                }
+                            }
+                        }
+                    }
+                    catch { }
+                }
 
                 var sbCls = new StringBuilder(64);
                 GetClassName(fg, sbCls, sbCls.Capacity);

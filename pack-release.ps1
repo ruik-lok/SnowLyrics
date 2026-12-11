@@ -78,9 +78,9 @@ $manifestObj = [ordered]@{
     downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
     releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
     changelog   = @(
-        '拆分 Core\LyricEngine.cs 独立歌词引擎模块，进一步精简主窗口架构',
-        '解锁态悬浮工具栏新增「换词」直达按钮，系统页新增「当前屏居中」按钮与启动后静默检查更新轻提示',
-        '完整集成双人合唱左右分轨、锁定态 Alt 临时拖拽与 Folia 命令面板切预设'
+        '新增灵动胶囊迷你形态、Windows 11 任务栏嵌入歌词模式与 WASAPI 24 频段真实 FFT 频谱',
+        '新增锁定态鼠标靠近自动渐隐、全屏应用放行白名单、壁纸明暗迟滞自动切预设与 1.5px 进度发丝线',
+        '新增悬浮「复制 / 金句图」生成高颜值 PNG 卡片、.krc 本地拖拽解密、60 秒低功耗休眠诊断与 Folia 模组 v1.2.0 双向控制'
     )
 }
 $manifestJson = $manifestObj | ConvertTo-Json -Depth 4

@@ -17,6 +17,10 @@ const VALID_COMMANDS = {
     hide: ['--hide'],
     settings: ['--settings'],
     quit: ['--quit'],
+    togglelock: ['--toggle-lock'],
+    offsetminus: ['--offset-minus'],
+    offsetplus: ['--offset-plus'],
+    cyclemode: ['--cycle-mode'],
 };
 
 function sanitizeConfig(raw) {

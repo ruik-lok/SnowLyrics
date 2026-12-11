@@ -83,6 +83,8 @@ namespace SnowLyricsApp
         [DataMember] public bool Topmost = true;
         [DataMember] public bool PreventWinDHide = true;
         [DataMember] public bool ShowMeta = true;
+        [DataMember] public string DisplayMode = "Stage";  // Stage | Capsule | Taskbar
+        [DataMember] public bool ShowProgressLine = false;
         [DataMember] public bool ShowPrevLine = false;
         [DataMember] public bool ShowNextLine = true;
         [DataMember] public bool ShowTranslation = true;
@@ -92,6 +94,11 @@ namespace SnowLyricsApp
         [DataMember] public bool EnableDuetLayout = true;
         [DataMember] public bool AutoHideOnPause = true;
         [DataMember] public bool AutoHideFullscreen = true;
+        [DataMember] public bool HoverFadeWhenLocked = false;
+        [DataMember] public string FullscreenWhitelist = "Code,devenv,chrome,msedge,firefox,Folia";
+        [DataMember] public bool AutoSwitchPresetByLuma = false;
+        [DataMember] public string LightBgPresetName = "浅色壁纸描边";
+        [DataMember] public string DarkBgPresetName = "雪夜冰晶渐变";
         [DataMember] public bool EnableAudioReactive = false;
         [DataMember] public bool EnablePlayerUiSync = true;
         [DataMember] public double Opacity = 0.95;
@@ -111,6 +118,7 @@ namespace SnowLyricsApp
         [DataMember] public string HotkeyOffsetMinus = "Ctrl+Alt+Left";
         [DataMember] public string HotkeyOffsetPlus = "Ctrl+Alt+Right";
         [DataMember] public string HotkeyAlignLine = "Ctrl+Alt+Enter";
+        [DataMember] public string HotkeyCycleDisplayMode = "Ctrl+Alt+M";
         [DataMember] public string ActivePresetName = "";
         [DataMember] public Dictionary<string, string> MonitorLayouts = null;
     }
