@@ -628,8 +628,16 @@
       if (s.customOn) setRootVar('--lyric-on', s.customOn);
       else removeRootVar('--lyric-on');
       setRootVar('--lyric-on-end', useGrad ? s.customOnEnd : (s.customOn || 'var(--lyric-on)'));
-      const offRgb = parseHexRgb(s.customOff || '#A8CAEC') || baseSkinOffRgb;
-      setRootVar('--lyric-off', `rgba(${offRgb[0]}, ${offRgb[1]}, ${offRgb[2]}, ${unsungAlpha.toFixed(2)})`);
+      const rawOffRgb = parseHexRgb(s.customOff || '#A8CAEC') || baseSkinOffRgb;
+      const offRgb = isLightAdapt
+        ? [
+            Math.round(rawOffRgb[0] * 0.25 + 191),
+            Math.round(rawOffRgb[1] * 0.25 + 191),
+            Math.round(rawOffRgb[2] * 0.25 + 191)
+          ]
+        : rawOffRgb;
+      const effAlpha = isLightAdapt ? Math.max(0.56, Math.min(0.86, unsungAlpha * 0.90)) : unsungAlpha;
+      setRootVar('--lyric-off', `rgba(${offRgb[0]}, ${offRgb[1]}, ${offRgb[2]}, ${effAlpha.toFixed(2)})`);
       if (s.customGlow) setRootVar('--glow-color', s.customGlow);
       else removeRootVar('--glow-color');
     } else {

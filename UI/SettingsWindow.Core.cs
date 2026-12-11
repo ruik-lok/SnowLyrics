@@ -107,7 +107,7 @@ namespace SnowLyricsApp
 
         private readonly Dictionary<string, string> _tabSubs = new Dictionary<string, string>
         {
-            { "Presets", "一键应用 8 套壁纸场景方案与本地 .snowtheme 备份，告别逐项微调。" },
+            { "Presets", "一键应用精选壁纸场景预设，或管理本地 .snowtheme 备份。" },
             { "Appearance", "定制皮肤配色、字库字号、发光浓度以及文字对齐与阴影可读性。" },
             { "Scene", "按需开关壁纸实时自适应、3D 空间透视与飘雪定位等场景积木模块。" },
             { "Lyrics", "配置 Folia 切句动效、逐字扫光与跳动开关、时间轴校准及歌词源。" },
@@ -654,7 +654,7 @@ namespace SnowLyricsApp
         <Setter Property=""FontSize"" Value=""12""/>
         <Setter Property=""FontWeight"" Value=""Normal""/>
         <Setter Property=""Cursor"" Value=""Hand""/>
-        <Setter Property=""Padding"" Value=""11,6,11,6""/>
+        <Setter Property=""Padding"" Value=""6.5,5.5,6.5,5.5""/>
         <Setter Property=""FocusVisualStyle"" Value=""{StaticResource FocusRingStyle}""/>
         <Setter Property=""Template"">
             <Setter.Value>
@@ -1043,10 +1043,19 @@ namespace SnowLyricsApp
             UpdateAdvCustomBadge();
             if (_lblActiveFontBadge != null)
             {
-                _lblActiveFontBadge.Text = string.IsNullOrEmpty(cfg.CustomFontFile)
-                    ? ("当前：" + (cfg.FontFamily ?? "Noto Serif SC"))
-                    : ("外部字体：" + (cfg.FontFamily ?? cfg.CustomFontFile));
+                if (string.IsNullOrEmpty(cfg.CustomFontFile))
+                {
+                    string fam = cfg.FontFamily ?? "Noto Serif SC";
+                    bool hasCjk = IsSystemFontSupportingCjk(fam);
+                    _lblActiveFontBadge.Text = hasCjk ? ("当前：" + fam) : ("当前：" + fam + "（仅拉丁）");
+                }
+                else
+                {
+                    _lblActiveFontBadge.Text = "外部字体：" + (cfg.FontFamily ?? cfg.CustomFontFile);
+                }
             }
+            if (_host != null && !_host.BackdropHasSample)
+                _host.TriggerBackdropSampleAsync(true);
             RebuildPresetPills();
             RebuildSkinPills();
             RebuildFontPills();
@@ -2083,6 +2092,43 @@ namespace SnowLyricsApp
             catch { }
         }
 
+        public void RefreshBackdropFromHost()
+        {
+            UpdateSceneVisuals();
+        }
+
+        private static bool IsSystemFontSupportingCjk(string familyName)
+        {
+            string raw = (familyName ?? "").Trim();
+            if (string.IsNullOrEmpty(raw)) return true;
+            if (raw.IndexOf("Noto", StringComparison.OrdinalIgnoreCase) >= 0
+                || raw.IndexOf("YaHei", StringComparison.OrdinalIgnoreCase) >= 0
+                || raw.IndexOf("SimSun", StringComparison.OrdinalIgnoreCase) >= 0
+                || raw.IndexOf("Kai", StringComparison.OrdinalIgnoreCase) >= 0
+                || raw.IndexOf("Song", StringComparison.OrdinalIgnoreCase) >= 0
+                || raw.IndexOf("Hei", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                return true;
+            }
+            try
+            {
+                foreach (var sf in Fonts.SystemFontFamilies)
+                {
+                    bool matched = string.Equals(sf.Source, raw, StringComparison.OrdinalIgnoreCase);
+                    if (!matched)
+                    {
+                        foreach (var v in sf.FamilyNames.Values)
+                        {
+                            if (string.Equals(v, raw, StringComparison.OrdinalIgnoreCase)) { matched = true; break; }
+                        }
+                    }
+                    if (matched) return CheckFontSupportsCjk(sf);
+                }
+            }
+            catch { }
+            return true;
+        }
+
         private Border MakeSegmentedControl(List<Tuple<string, string>> items, string groupName, Dictionary<string, RadioButton> map, Action<string> onSelect, bool applyFontFamily = false, bool allowWrap = false)
         {
             var container = new Border
@@ -2094,9 +2140,19 @@ namespace SnowLyricsApp
             container.SetResourceReference(Border.BackgroundProperty, "Paper2Brush");
             container.SetResourceReference(Border.BorderBrushProperty, "LineBrush");
 
-            Panel row = allowWrap
-                ? (Panel)new WrapPanel()
-                : (Panel)new StackPanel { Orientation = Orientation.Horizontal };
+            Panel row;
+            if (allowWrap && items.Count == 6)
+            {
+                row = new System.Windows.Controls.Primitives.UniformGrid { Columns = 3, Rows = 2 };
+            }
+            else if (allowWrap)
+            {
+                row = new WrapPanel();
+            }
+            else
+            {
+                row = new StackPanel { Orientation = Orientation.Horizontal };
+            }
             foreach (var it in items)
             {
                 string key = it.Item2;

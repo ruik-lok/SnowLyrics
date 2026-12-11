@@ -91,8 +91,14 @@ body[data-align="left"] .stage { margin: 0 auto 0 0; align-items: flex-start; te
 body[data-align="right"] .stage { margin: 0 0 0 auto; align-items: flex-end; text-align: right; }
 
 body.hovering:not(.locked) .stage {
-  background: rgba(12, 18, 32, 0.20);
-  border: none;
+  background: rgba(12, 18, 32, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+body[data-backdrop="light"].hovering:not(.locked) .stage {
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: 0 8px 28px rgba(14, 52, 104, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.38);
 }
 
 /* 暂停时柔和降暗与微缩收敛 */

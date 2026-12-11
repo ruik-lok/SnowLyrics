@@ -62,7 +62,7 @@ namespace SnowLyricsApp
                 "Folia 绘光微弧滑入 · 暖金香槟高光 · 浮光微尘",
                 "PalWarmOn", "PalSunsetGlow", "warm", 0));
             cardRecBody.Children.Add(recGrid);
-            panel.Children.Add(MakeSectionCard("精选推荐预设", "8 套针对不同桌面壁纸调校的场景方案，含微缩壁纸融合预览", cardRecBody, null, true, true, "presets"));
+            panel.Children.Add(MakeSectionCard("精选推荐预设", "8 套不同壁纸调校的场景方案，含微缩壁纸融合预览", cardRecBody, null, true, true, "presets"));
 
             // ==================== Card 2: All Local Presets & Backup ====================
             var cardLocalBody = new StackPanel();
@@ -406,18 +406,10 @@ namespace SnowLyricsApp
         {
             if (_host == null || _host.Config == null || _recPresetCards.Count == 0) return;
             var cfg = _host.Config;
-            string active = cfg.ActivePresetName ?? "";
+            string active = (cfg.ActivePresetName ?? "").Trim();
             if (string.IsNullOrEmpty(active) || !_recPresetCards.ContainsKey(active))
             {
-                if (cfg.Theme == "Moon" && cfg.AnimStyle == "FoliaMonet" && cfg.AmbientHalo) active = "晴空窗景电影感";
-                else if (cfg.Theme == "Moon" && cfg.AnimStyle == "FoliaMonet" && cfg.TextShadowStyle == "None") active = "清墨浅底";
-                else if (cfg.Theme == "SnowWhite" && cfg.AnimStyle == "FoliaLumiere") active = "森系暖阳";
-                else if (cfg.Theme == "Sunset" && cfg.AnimStyle == "FoliaLumiere" && cfg.AmbientHalo) active = "落日余晖";
-                else if (cfg.Theme == "Aurora" && cfg.AnimStyle == "FoliaDiorama") active = "赛博霓虹夜";
-                else if (cfg.AnimStyle == "FoliaMonet" && cfg.Theme == "Aurora") active = "莫奈极光无框";
-                else if (cfg.AnimStyle == "FoliaLumiere" && cfg.Theme == "Sunset") active = "绘光香槟舞台";
-                else if (cfg.AnimStyle == "FoliaDiorama" && cfg.Theme == "Ice") active = "镜台灵魂出窍";
-                else active = "";
+                active = "";
             }
 
             foreach (var kv in _recPresetCards)

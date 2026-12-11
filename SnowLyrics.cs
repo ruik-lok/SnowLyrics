@@ -4635,9 +4635,15 @@ namespace SnowLyricsApp
 
         public void TriggerBackdropSampleAsync()
         {
+            TriggerBackdropSampleAsync(false);
+        }
+
+        public void TriggerBackdropSampleAsync(bool forceEvenIfPaused)
+        {
             string mode = _cfg.WallpaperAdaptMode ?? "Off";
             if (string.Equals(mode, "Off", StringComparison.OrdinalIgnoreCase)) return;
-            if (!_lyricsVisible || _fullscreenYielded || _isAutoFaded || !_isPlaying) return;
+            if (!_lyricsVisible || _fullscreenYielded || _isAutoFaded) return;
+            if (!forceEvenIfPaused && !_isPlaying && _backdropHasSample) return;
             if (Interlocked.CompareExchange(ref _backdropSamplingFlag, 1, 0) != 0) return;
 
             System.Drawing.Rectangle bounds;
@@ -4674,6 +4680,8 @@ namespace SnowLyricsApp
                                 _webFullSyncNeeded = true;
                                 PushStateToWebSkin(true);
                             }
+                            if (_settingsWin != null && _settingsWin.IsVisible)
+                                _settingsWin.RefreshBackdropFromHost();
                         }));
                     }
                 }
@@ -6700,6 +6708,7 @@ namespace SnowLyricsApp
             _curTransText = "";
             _currentRomaji = "";
             _curNextText = "正在加载歌词...";
+            _currentSourceBadge = "正在同步";
             _menuSong.Text = "正在播放: " + meta;
             if (!_webReady)
             {
