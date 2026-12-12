@@ -78,9 +78,9 @@ $manifestObj = [ordered]@{
     downloadUrl = 'https://xz.saisqi.xyz/files/SnowLyrics-win-x64.zip'
     releaseUrl  = "https://github.com/ruik-lok/SnowLyrics/releases/tag/v$appVer"
     changelog   = @(
-        '新增 AI 幻觉废歌词智能拦截器并自动淘汰历史坏缓存（过滤天琴实验室残缺识别废词）',
-        '大幅提亮歌词未唱状态与前奏待唱亮度，解决浅底/暗底下未唱句偏暗偏灰问题',
-        '优化 3D 斜投长影（Floor）基线间距与浅底柔化，文字底部更干净利落'
+        '新增纯音乐标题识别与官方纯音乐标记立即终止降级，彻底防止纯音乐错误匹配到其他带歌词歌曲',
+        '全面收紧酷狗/QQ/网易云/LRCLIB 四源歌名长度比、歌手精确匹配与时长差阈值（>28s 强淘汰），杜绝跨歌手同名串台',
+        '延续 AI 幻觉废词拦截与未唱态高亮度渲染'
     )
 }
 $manifestJson = $manifestObj | ConvertTo-Json -Depth 4

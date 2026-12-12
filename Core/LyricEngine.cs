@@ -225,6 +225,38 @@ namespace SnowLyricsApp
             return RxNormStrip.Replace(noBracket, "").ToLowerInvariant();
         }
 
+        private static readonly Regex RxInstrumentalTitle = new Regex(
+            @"(纯音乐|伴奏|钢琴版|钢琴曲|轻音乐|器乐版?|笛子版?|古筝版?|小?提琴版?|吉他版|八音盒|消音|Instrumental|Piano\s*Ver|Off\s*Vocal|No\s*Vocal|Karaoke|Backing\s*Track|Type\s*Beat|\bLo-?Fi\b)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        internal static bool IsInstrumentalTitle(string title)
+        {
+            return !string.IsNullOrWhiteSpace(title) && RxInstrumentalTitle.IsMatch(title);
+        }
+
+        private static bool IsGenericArtist(string artist)
+        {
+            if (string.IsNullOrWhiteSpace(artist)) return true;
+            string low = artist.Trim().ToLowerInvariant();
+            return low == "unknown" || low == "unknown artist" || low == "未知" || low == "未知歌手"
+                || low == "群星" || low == "various artists" || low == "va" || low == "佚名";
+        }
+
+        private static bool IsOfficialInstrumentalLyric(string content)
+        {
+            if (string.IsNullOrWhiteSpace(content)) return false;
+            bool hasMarker = content.IndexOf("纯音乐，请欣赏", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("纯音乐,请欣赏", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("纯音乐，敬请欣赏", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("没有填词的纯音乐", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("此歌曲为没有填词", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("纯音乐无歌词", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("Pure Music", StringComparison.OrdinalIgnoreCase) >= 0;
+            if (!hasMarker) return false;
+            int timeTags = RxLrcHasTime.Matches(content).Count + RxKrcHasLine.Matches(content).Count;
+            return timeTags <= 3;
+        }
+
         private static bool IsTitleCompatible(string candTitle, string targetExact, string targetClean)
         {
             string nc = NormalizeMatchKey(candTitle);
@@ -232,8 +264,16 @@ namespace SnowLyricsApp
             string nt2 = NormalizeMatchKey(targetClean);
             if (string.IsNullOrEmpty(nc) || (string.IsNullOrEmpty(nt1) && string.IsNullOrEmpty(nt2))) return false;
             if (nc == nt1 || nc == nt2) return true;
-            if (nt2.Length >= 2 && (nc.Contains(nt2) || nt2.Contains(nc))) return true;
-            if (nt1.Length >= 2 && (nc.Contains(nt1) || nt1.Contains(nc))) return true;
+            if (nt2.Length >= 2 && (nc.Contains(nt2) || nt2.Contains(nc)))
+            {
+                double lenRatio = (double)Math.Min(nc.Length, nt2.Length) / Math.Max(1, Math.Max(nc.Length, nt2.Length));
+                if (lenRatio >= 0.55) return true;
+            }
+            if (nt1.Length >= 2 && (nc.Contains(nt1) || nt1.Contains(nc)))
+            {
+                double lenRatio = (double)Math.Min(nc.Length, nt1.Length) / Math.Max(1, Math.Max(nc.Length, nt1.Length));
+                if (lenRatio >= 0.55) return true;
+            }
             // Character-set overlap check for minor spelling / spacing / traditional-simplified differences
             string tgt = string.IsNullOrEmpty(nt2) ? nt1 : nt2;
             if (tgt.Length >= 3)
@@ -241,7 +281,7 @@ namespace SnowLyricsApp
                 int shared = 0;
                 foreach (char ch in tgt)
                     if (nc.IndexOf(ch) >= 0) shared++;
-                if ((double)shared / tgt.Length >= 0.72 && (double)shared / Math.Max(1, nc.Length) >= 0.45)
+                if ((double)shared / tgt.Length >= 0.72 && (double)shared / Math.Max(1, nc.Length) >= 0.50)
                     return true;
             }
             return false;
@@ -269,11 +309,15 @@ namespace SnowLyricsApp
             if (ct.IsCancellationRequested) return null;
             ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12;
             string exactTitle = title.Trim();
+            if (IsInstrumentalTitle(exactTitle))
+                return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
+
             string strippedTitle = StripArtistPrefixFromTitle(exactTitle, artist);
             string cleanTitle = RxBracketSuffix.Replace(strippedTitle, "").Trim();
             if (string.IsNullOrEmpty(cleanTitle)) cleanTitle = strippedTitle;
             if (string.IsNullOrEmpty(cleanTitle)) cleanTitle = exactTitle;
             string cleanArtist = RxArtistPrimary.Replace(artist ?? "", "").Trim();
+            bool hasKnownArtist = !IsGenericArtist(cleanArtist);
 
             var queries = new List<string>();
             Action<string> addQ = q =>
@@ -281,10 +325,18 @@ namespace SnowLyricsApp
                 string qt = (q ?? "").Trim();
                 if (!string.IsNullOrEmpty(qt) && !queries.Contains(qt)) queries.Add(qt);
             };
-            addQ(strippedTitle + " " + cleanArtist);
-            addQ(cleanTitle + " " + cleanArtist);
-            addQ(exactTitle + " " + cleanArtist);
-            addQ(cleanTitle);
+            if (hasKnownArtist)
+            {
+                addQ(strippedTitle + " " + cleanArtist);
+                addQ(cleanTitle + " " + cleanArtist);
+                addQ(exactTitle + " " + cleanArtist);
+            }
+            else
+            {
+                addQ(cleanTitle);
+                addQ(strippedTitle);
+                addQ(exactTitle);
+            }
 
             var order = new List<string>();
             if (preferredSource == "NetEase") order.AddRange(new[] { "NetEase", "QQMusic", "Kugou", "LrcLib" });
@@ -323,10 +375,14 @@ namespace SnowLyricsApp
                 }
                 else if (src == "LrcLib")
                 {
+                    if (!hasKnownArtist) continue;
                     var r = TryFetchLrcLib(cleanTitle, cleanArtist, ct);
                     if (r != null) { best = r; break; }
                 }
             }
+
+            if (best != null && string.Equals(best.Source, "纯音乐", StringComparison.Ordinal))
+                return best;
 
             // 外文/冷门 Remix 歌曲：若首选源缺少中文翻译，静默从网易云跨源补全双语或罗马音轨道
             if (best != null && !string.IsNullOrWhiteSpace(best.Content)
@@ -411,22 +467,24 @@ namespace SnowLyricsApp
 
                         string normSn = NormalizeMatchKey(sn);
                         bool exactTitleHit = normSn == normExact || normSn == normClean;
+                        bool knownArtist = !IsGenericArtist(cleanArtist);
                         bool artistHit = IsArtistMatch(singer, cleanArtist);
 
-                        // If we have an artist and neither artist matches nor title is exact, skip to avoid wrong songs
-                        if (!string.IsNullOrWhiteSpace(cleanArtist) && !artistHit && !exactTitleHit) continue;
+                        // Never cross-match another artist's song when artist is known
+                        if (knownArtist && !artistHit) continue;
+                        if (!knownArtist && !exactTitleHit) continue;
 
                         int score = exactTitleHit ? 0 : 4;
-                        if (!string.IsNullOrWhiteSpace(cleanArtist))
+                        if (knownArtist)
                             score += artistHit ? -10 : 12;
 
-                        // Duration check against SMTC timeline when available
-                        if (expectedDurSec > 10 && dur > 0)
+                        // Strict duration check against SMTC/Stage timeline when available
+                        if (expectedDurSec > 15 && dur > 15)
                         {
                             double diff = Math.Abs(dur - expectedDurSec);
+                            if (diff > 28) continue;
                             if (diff <= 6) score -= 5;
-                            else if (diff > 60 && !artistHit) continue;
-                            else if (diff > 25) score += 10;
+                            else if (diff > 16) score += 6;
                         }
 
                         // Penalize covers / DJ / Live / Douyin clips unless explicitly requested
@@ -461,7 +519,18 @@ namespace SnowLyricsApp
                             .Where(c =>
                             {
                                 string csong = c.ContainsKey("song") ? Convert.ToString(c["song"]) : "";
-                                return string.IsNullOrWhiteSpace(csong) || IsTitleCompatible(csong, exactTitle, cleanTitle);
+                                if (!string.IsNullOrWhiteSpace(csong) && !IsTitleCompatible(csong, exactTitle, cleanTitle))
+                                    return false;
+                                string csinger = c.ContainsKey("singer") ? Convert.ToString(c["singer"]) : "";
+                                if (!IsGenericArtist(cleanArtist) && !string.IsNullOrWhiteSpace(csinger)
+                                    && !IsArtistMatch(csinger, cleanArtist) && !IsArtistMatch(csinger, it.Item3))
+                                    return false;
+                                if (expectedDurSec > 15 && c.ContainsKey("duration"))
+                                {
+                                    double cdur = Convert.ToDouble(c["duration"]) / 1000.0;
+                                    if (cdur > 15 && Math.Abs(cdur - expectedDurSec) > 28) return false;
+                                }
+                                return true;
                             })
                             .OrderByDescending(c =>
                             {
@@ -492,6 +561,8 @@ namespace SnowLyricsApp
                             if (!string.IsNullOrEmpty(b64))
                             {
                                 string decoded = DecodeKrc(Convert.FromBase64String(b64));
+                                if (IsOfficialInstrumentalLyric(decoded))
+                                    return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                                 if (!string.IsNullOrEmpty(decoded) && RxKrcHasLine.IsMatch(decoded))
                                 {
                                     var cand = new CachedLyrics
@@ -517,6 +588,8 @@ namespace SnowLyricsApp
                             if (!string.IsNullOrEmpty(b64))
                             {
                                 string lrc = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
+                                if (IsOfficialInstrumentalLyric(lrc))
+                                    return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                                 if (RxLrcHasTime.IsMatch(lrc))
                                 {
                                     var candLrc = new CachedLyrics
@@ -578,22 +651,24 @@ namespace SnowLyricsApp
 
                     string normName = NormalizeMatchKey(name);
                     bool exactHit = normName == normExact || normName == normClean;
+                    bool knownArtist = !IsGenericArtist(cleanArtist);
                     bool artistHit = IsArtistMatch(artistsJoined, cleanArtist);
-                    if (!string.IsNullOrWhiteSpace(cleanArtist) && !artistHit && !exactHit) continue;
+                    if (knownArtist && !artistHit) continue;
+                    if (!knownArtist && !exactHit) continue;
 
                     int sc = exactHit ? 0 : 4;
-                    if (!string.IsNullOrWhiteSpace(cleanArtist))
+                    if (knownArtist)
                         sc += artistHit ? -10 : 12;
 
-                    if (expectedDurSec > 10 && s.ContainsKey("dt"))
+                    if (expectedDurSec > 15 && s.ContainsKey("dt"))
                     {
                         double durSec = Convert.ToDouble(s["dt"]) / 1000.0;
-                        if (durSec > 10)
+                        if (durSec > 15)
                         {
                             double diff = Math.Abs(durSec - expectedDurSec);
+                            if (diff > 28) continue;
                             if (diff <= 6) sc -= 5;
-                            else if (diff > 60 && !artistHit) continue;
-                            else if (diff > 25) sc += 10;
+                            else if (diff > 16) sc += 6;
                         }
                     }
 
@@ -607,6 +682,8 @@ namespace SnowLyricsApp
                     string neLrc = HttpGet("https://music.163.com/api/song/lyric?id=" + songId + "&lv=1&kv=1&tv=-1&rv=-1", "https://music.163.com/", ct);
                     var lrcRoot = jss.DeserializeObject(neLrc) as Dictionary<string, object>;
                     if (lrcRoot == null) continue;
+                    if (lrcRoot.ContainsKey("nolyric") && lrcRoot["nolyric"] != null && Convert.ToBoolean(lrcRoot["nolyric"]))
+                        return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                     string lrc = "";
                     string tlrc = "";
                     string rlrc = "";
@@ -615,6 +692,8 @@ namespace SnowLyricsApp
                         var ld = (Dictionary<string, object>)lrcRoot["lrc"];
                         if (ld.ContainsKey("lyric")) lrc = Convert.ToString(ld["lyric"]);
                     }
+                    if (IsOfficialInstrumentalLyric(lrc))
+                        return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                     if (lrcRoot.ContainsKey("tlyric") && lrcRoot["tlyric"] is Dictionary<string, object>)
                     {
                         var td = (Dictionary<string, object>)lrcRoot["tlyric"];
@@ -676,6 +755,7 @@ namespace SnowLyricsApp
                     string mid = s.ContainsKey("songmid") ? Convert.ToString(s["songmid"]) : "";
                     string name = s.ContainsKey("songname") ? Convert.ToString(s["songname"]) : "";
                     if (string.IsNullOrEmpty(mid) || string.IsNullOrEmpty(name)) continue;
+                    if (!IsTitleCompatible(name, exactTitle, cleanTitle)) continue;
 
                     string artistsJoined = "";
                     if (s.ContainsKey("singer") && s["singer"] is object[])
@@ -688,20 +768,22 @@ namespace SnowLyricsApp
 
                     string normName = NormalizeMatchKey(name);
                     bool exactHit = normName == normExact || normName == normClean;
+                    bool knownArtist = !IsGenericArtist(cleanArtist);
                     bool artistHit = IsArtistMatch(artistsJoined, cleanArtist);
-                    if (!string.IsNullOrWhiteSpace(cleanArtist) && !artistHit && !exactHit) continue;
+                    if (knownArtist && !artistHit) continue;
+                    if (!knownArtist && !exactHit) continue;
 
                     int sc = exactHit ? 0 : 4;
-                    if (!string.IsNullOrWhiteSpace(cleanArtist))
+                    if (knownArtist)
                         sc += artistHit ? -10 : 12;
 
                     double durSec = s.ContainsKey("interval") ? Convert.ToDouble(s["interval"]) : 0.0;
-                    if (expectedDurSec > 10 && durSec > 10)
+                    if (expectedDurSec > 15 && durSec > 15)
                     {
                         double diff = Math.Abs(durSec - expectedDurSec);
+                        if (diff > 28) continue;
                         if (diff <= 6) sc -= 5;
-                        else if (diff > 60 && !artistHit) continue;
-                        else if (diff > 25) sc += 10;
+                        else if (diff > 16) sc += 6;
                     }
                     ranked.Add(Tuple.Create(sc, mid, durSec));
                 }
@@ -714,6 +796,8 @@ namespace SnowLyricsApp
                     if (lrcRoot == null) continue;
                     string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
                     string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
+                    if (IsOfficialInstrumentalLyric(lrc))
+                        return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                     if (!string.IsNullOrWhiteSpace(lrc) && RxLrcHasTime.IsMatch(lrc))
                     {
                         var candQq = new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = entry.Item3 };
@@ -734,6 +818,8 @@ namespace SnowLyricsApp
                 if (ct.IsCancellationRequested) return null;
                 string url = "https://lrclib.net/api/get?track_name=" + Uri.EscapeDataString(cleanTitle) + "&artist_name=" + Uri.EscapeDataString(cleanArtist);
                 string lrclib = HttpGet(url, null, ct);
+                if (!string.IsNullOrEmpty(lrclib) && Regex.IsMatch(lrclib, "\"instrumental\"\\s*:\\s*true", RegexOptions.IgnoreCase))
+                    return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                 var lm = RxLrcLibSynced.Match(lrclib);
                 if (lm.Success)
                 {

@@ -47,7 +47,7 @@ namespace SnowLyricsApp
 {
     public partial class SnowLyricsWindow : Window
     {
-        public const string AppVersion = "9.1";
+        public const string AppVersion = "9.2";
         public const string UpdateManifestUrl = "https://xz.saisqi.xyz/version.json";
         public const string DownloadSiteUrl = "https://xz.saisqi.xyz/";
 
@@ -4632,13 +4632,15 @@ namespace SnowLyricsApp
                     return folia;
 
                 if (ct.IsCancellationRequested) return null;
+                bool titleIsInstrumental = IsInstrumentalTitle(title);
                 if (!bypassCache)
                 {
                     var cached = TryReadCache(songId);
-                    if (cached != null && !string.IsNullOrWhiteSpace(cached.Content))
+                    if (cached != null)
                     {
-                        var checkParsed = ParseCachedLyricsReadOnly(cached, _cfg.FilterCredits);
-                        if (IsLowQualityAiLyrics(cached, checkParsed, title))
+                        bool userPinned = !string.IsNullOrEmpty(cached.Source)
+                            && (cached.Source.StartsWith("本地", StringComparison.Ordinal) || cached.Source.IndexOf("手动", StringComparison.Ordinal) >= 0);
+                        if (titleIsInstrumental && !userPinned)
                         {
                             try
                             {
@@ -4646,15 +4648,33 @@ namespace SnowLyricsApp
                                 if (File.Exists(cacheFile)) File.Delete(cacheFile);
                             }
                             catch { }
+                            return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                         }
-                        else
-                        {
+                        if (string.Equals(cached.Source, "纯音乐", StringComparison.Ordinal))
                             return cached;
+                        if (!string.IsNullOrWhiteSpace(cached.Content))
+                        {
+                            var checkParsed = ParseCachedLyricsReadOnly(cached, _cfg.FilterCredits);
+                            if (IsLowQualityAiLyrics(cached, checkParsed, title))
+                            {
+                                try
+                                {
+                                    string cacheFile = GetCacheFilePath(songId);
+                                    if (File.Exists(cacheFile)) File.Delete(cacheFile);
+                                }
+                                catch { }
+                            }
+                            else
+                            {
+                                return cached;
+                            }
                         }
                     }
                 }
+                if (titleIsInstrumental)
+                    return new CachedLyrics { Source = "纯音乐", Format = "lrc", Content = "" };
                 var fetched = FetchLyricsSync(title, artist, _cfg.PreferredSource ?? "Kugou", expectedDurSec, ct);
-                if (!ct.IsCancellationRequested && fetched != null && !string.IsNullOrWhiteSpace(fetched.Content))
+                if (!ct.IsCancellationRequested && fetched != null && (!string.IsNullOrWhiteSpace(fetched.Content) || string.Equals(fetched.Source, "纯音乐", StringComparison.Ordinal)))
                     WriteCache(songId, fetched);
                 return fetched;
             }, ct).ContinueWith(t =>
@@ -4699,6 +4719,25 @@ namespace SnowLyricsApp
                             }
                             PushStateToWebSkin(true);
                         }
+                    }
+                    else if (res != null && string.Equals(res.Source, "纯音乐", StringComparison.Ordinal))
+                    {
+                        _currentRawLyrics = res;
+                        _lyrics = new List<LyricLine>();
+                        _isDuetSong = false;
+                        _lyricsVersion++;
+                        _currentSourceBadge = "纯音乐";
+                        _currentIndex = -1;
+                        _curPrevText = "";
+                        SetCurrentText("纯音乐，请欣赏", true);
+                        _curNextText = "";
+                        if (!_webReady)
+                        {
+                            _prevLyric.Text = "";
+                            SetSweepProgress(1.0);
+                            _nextLyric.Text = "";
+                        }
+                        PushStateToWebSkin(true);
                     }
                     else
                     {
