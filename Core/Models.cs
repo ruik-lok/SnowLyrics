@@ -70,7 +70,7 @@ namespace SnowLyricsApp
         [DataMember] public string CustomOnEndColor = "#B993FF";
         [DataMember] public string CustomOffColor = "#8CB2D4";
         [DataMember] public string CustomGlowColor = "#6EA8FF";
-        [DataMember] public double UnsungOpacity = 0.54;
+        [DataMember] public double UnsungOpacity = 0.72;
         [DataMember] public string CustomFontFile = "";
         [DataMember] public string CustomCss = "";
         [DataMember] public string Theme = "SnowWhite";
@@ -146,7 +146,7 @@ namespace SnowLyricsApp
         [DataMember] public string CustomOnEndColor = "#B993FF";
         [DataMember] public string CustomOffColor = "#8CB2D4";
         [DataMember] public string CustomGlowColor = "#6EA8FF";
-        [DataMember] public double UnsungOpacity = 0.54;
+        [DataMember] public double UnsungOpacity = 0.72;
         [DataMember] public string FontFamily = "Noto Serif SC";
         [DataMember] public string CustomFontFile = "";
         [DataMember] public int FontWeight = 500;

@@ -25,7 +25,7 @@
 
   --lyric-on: #F2F8FF;
   --lyric-on-end: var(--lyric-on);
-  --lyric-off: rgba(168, 202, 236, 0.54);
+  --lyric-off: rgba(222, 238, 255, 0.74);
   --glow-color: rgba(110, 174, 255, 0.85);
   --meta-color: rgba(196, 222, 252, 0.68);
   --prev-color: rgba(196, 218, 244, 0.36);
@@ -112,28 +112,28 @@ body[data-backdrop="light"].hovering:not(.locked) .stage {
               transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
 }
 body.paused .current-wrap {
-  opacity: 0.56;
+  opacity: 0.72;
   transform: scale(0.985);
 }
 body.paused .current-reflect {
-  opacity: 0.34 !important;
+  opacity: 0.42 !important;
 }
 body.paused .current-shadow {
-  opacity: 0.48;
+  opacity: 0.62;
 }
 body.pre-song .current-wrap {
-  opacity: 0.72;
-  transform: scale(0.975);
+  opacity: 0.92;
+  transform: scale(0.985);
 }
 body.pre-song .current-reflect {
-  opacity: 0.38 !important;
+  opacity: 0.52 !important;
 }
 body.paused .next,
 body.paused .prev,
 body.paused .trans,
 body.paused .romaji,
 body.paused .meta {
-  opacity: 0.46;
+  opacity: 0.62;
 }
 
 .hidden { display: none !important; }
@@ -990,15 +990,16 @@ body[data-shadow3d="floor"][data-backdrop="light"]:not([data-shadow="none"]):not
     0 0 calc(5px * var(--glow-scale)) rgba(var(--backdrop-rgb, 120, 200, 255), 0.22);
 }
 body[data-shadow3d="floor"] .current-reflect {
-  color: rgba(2, 6, 16, var(--floor-alpha, 0.68));
+  color: rgba(2, 6, 16, var(--floor-alpha, 0.64));
   text-shadow: none;
   filter: blur(var(--floor-blur, 1.3px));
-  transform: perspective(560px) rotateX(18deg) skewX(var(--floor-skew, 18deg)) scaleY(var(--floor-scale-y, -0.58));
-  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.86) 8%, rgba(0, 0, 0, 0.44) 46%, rgba(0, 0, 0, 0.10) 76%, transparent 94%);
-  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.86) 8%, rgba(0, 0, 0, 0.44) 46%, rgba(0, 0, 0, 0.10) 76%, transparent 94%);
+  transform: translateY(3px) perspective(560px) rotateX(18deg) skewX(var(--floor-skew, 18deg)) scaleY(var(--floor-scale-y, -0.58));
+  -webkit-mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.76) 4%, rgba(0, 0, 0, 0.36) 42%, rgba(0, 0, 0, 0.08) 72%, transparent 90%);
+  mask-image: linear-gradient(to top, rgba(0, 0, 0, 0.76) 4%, rgba(0, 0, 0, 0.36) 42%, rgba(0, 0, 0, 0.08) 72%, transparent 90%);
 }
 body[data-shadow3d="floor"][data-backdrop="light"] .current-reflect {
-  color: rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), var(--floor-alpha, 0.72));
+  color: rgba(var(--backdrop-extrude-dark-rgb, 8, 30, 62), var(--floor-alpha, 0.64));
+  opacity: 0.76;
   text-shadow: none;
 }
 

@@ -494,13 +494,16 @@ namespace SnowLyricsApp
                                 string decoded = DecodeKrc(Convert.FromBase64String(b64));
                                 if (!string.IsNullOrEmpty(decoded) && RxKrcHasLine.IsMatch(decoded))
                                 {
-                                    return new CachedLyrics
+                                    var cand = new CachedLyrics
                                     {
                                         Source = "酷狗逐字",
                                         Format = "krc",
                                         Content = decoded,
                                         Duration = it.Item4
                                     };
+                                    var checkLines = ParseCachedLyricsReadOnly(cand, true);
+                                    if (!IsLowQualityAiLyrics(cand, checkLines, exactTitle))
+                                        return cand;
                                 }
                             }
                         }
@@ -516,13 +519,16 @@ namespace SnowLyricsApp
                                 string lrc = Encoding.UTF8.GetString(Convert.FromBase64String(b64));
                                 if (RxLrcHasTime.IsMatch(lrc))
                                 {
-                                    return new CachedLyrics
+                                    var candLrc = new CachedLyrics
                                     {
                                         Source = "酷狗歌词",
                                         Format = "lrc",
                                         Content = lrc,
                                         Duration = it.Item4
                                     };
+                                    var checkLines = ParseCachedLyricsReadOnly(candLrc, true);
+                                    if (!IsLowQualityAiLyrics(candLrc, checkLines, exactTitle))
+                                        return candLrc;
                                 }
                             }
                         }
@@ -620,7 +626,12 @@ namespace SnowLyricsApp
                         if (rd.ContainsKey("lyric")) rlrc = Convert.ToString(rd["lyric"]);
                     }
                     if (!string.IsNullOrWhiteSpace(lrc) && RxLrcHasTime.IsMatch(lrc))
-                        return new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc };
+                    {
+                        var candNe = new CachedLyrics { Source = "网易云歌词", Format = "lrc", Content = lrc, TranslationLrc = tlrc, RomajiLrc = rlrc, Duration = expectedDurSec };
+                        var checkNe = ParseCachedLyricsReadOnly(candNe, true);
+                        if (!IsLowQualityAiLyrics(candNe, checkNe, exactTitle))
+                            return candNe;
+                    }
                 }
             }
             catch { }
@@ -704,7 +715,12 @@ namespace SnowLyricsApp
                     string lrc = lrcRoot.ContainsKey("lyric") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["lyric"])) : "";
                     string tlrc = lrcRoot.ContainsKey("trans") ? DecodeHtmlEntitiesBasic(Convert.ToString(lrcRoot["trans"])) : "";
                     if (!string.IsNullOrWhiteSpace(lrc) && RxLrcHasTime.IsMatch(lrc))
-                        return new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = entry.Item3 };
+                    {
+                        var candQq = new CachedLyrics { Source = "QQ 音乐", Format = "lrc", Content = lrc, TranslationLrc = tlrc, Duration = entry.Item3 };
+                        var checkQq = ParseCachedLyricsReadOnly(candQq, true);
+                        if (!IsLowQualityAiLyrics(candQq, checkQq, exactTitle))
+                            return candQq;
+                    }
                 }
             }
             catch { }
@@ -974,6 +990,58 @@ namespace SnowLyricsApp
             }
             var ordered = list.OrderBy(x => x.Time).ToList();
             return filterCredits ? FilterCreditLines(ordered) : ordered;
+        }
+
+        internal static bool IsLowQualityAiLyrics(CachedLyrics raw, List<LyricLine> parsed, string songTitle)
+        {
+            if (raw == null || string.IsNullOrWhiteSpace(raw.Content) || parsed == null || parsed.Count == 0)
+                return false;
+
+            string content = raw.Content;
+            bool hasAiTag = content.IndexOf("天琴实验室", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("AI生成", StringComparison.OrdinalIgnoreCase) >= 0
+                || content.IndexOf("AI识别", StringComparison.OrdinalIgnoreCase) >= 0;
+
+            double maxDur = 0.0;
+            int cjkLines = 0;
+            for (int i = 0; i < parsed.Count; i++)
+            {
+                if (parsed[i].Duration > maxDur) maxDur = parsed[i].Duration;
+                string lt = parsed[i].Text ?? "";
+                for (int j = 0; j < lt.Length; j++)
+                {
+                    if (lt[j] >= '\u4e00' && lt[j] <= '\u9fff')
+                    {
+                        cjkLines++;
+                        break;
+                    }
+                }
+            }
+
+            if (hasAiTag)
+            {
+                if (parsed.Count <= 6 && (raw.Duration >= 60.0 || raw.Duration <= 0.1))
+                    return true;
+                if (maxDur >= 22.0)
+                    return true;
+                bool titleHasCjk = false;
+                string tt = songTitle ?? "";
+                for (int k = 0; k < tt.Length; k++)
+                {
+                    if (tt[k] >= '\u4e00' && tt[k] <= '\u9fff')
+                    {
+                        titleHasCjk = true;
+                        break;
+                    }
+                }
+                if (titleHasCjk && parsed.Count <= 12 && cjkLines * 5 < parsed.Count)
+                    return true;
+            }
+
+            if (raw.Duration >= 90.0 && parsed.Count <= 3 && maxDur >= 30.0)
+                return true;
+
+            return false;
         }
 
         private static string ExtractJsonField(string json, string field)

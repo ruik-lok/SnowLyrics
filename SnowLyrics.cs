@@ -47,7 +47,7 @@ namespace SnowLyricsApp
 {
     public partial class SnowLyricsWindow : Window
     {
-        public const string AppVersion = "9.0";
+        public const string AppVersion = "9.1";
         public const string UpdateManifestUrl = "https://xz.saisqi.xyz/version.json";
         public const string DownloadSiteUrl = "https://xz.saisqi.xyz/";
 
@@ -4636,7 +4636,22 @@ namespace SnowLyricsApp
                 {
                     var cached = TryReadCache(songId);
                     if (cached != null && !string.IsNullOrWhiteSpace(cached.Content))
-                        return cached;
+                    {
+                        var checkParsed = ParseCachedLyricsReadOnly(cached, _cfg.FilterCredits);
+                        if (IsLowQualityAiLyrics(cached, checkParsed, title))
+                        {
+                            try
+                            {
+                                string cacheFile = GetCacheFilePath(songId);
+                                if (File.Exists(cacheFile)) File.Delete(cacheFile);
+                            }
+                            catch { }
+                        }
+                        else
+                        {
+                            return cached;
+                        }
+                    }
                 }
                 var fetched = FetchLyricsSync(title, artist, _cfg.PreferredSource ?? "Kugou", expectedDurSec, ct);
                 if (!ct.IsCancellationRequested && fetched != null && !string.IsNullOrWhiteSpace(fetched.Content))

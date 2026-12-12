@@ -760,7 +760,7 @@
     motionSpeedMul = speedKey === 'slow' ? 1.6 : (speedKey === 'snappy' ? 0.55 : 1.0);
     setRootVar('--motion-speed', String(motionSpeedMul));
 
-    const unsungAlpha = Math.max(0.12, Math.min(0.95, s.unsungOpacity ?? 0.54));
+    const unsungAlpha = Math.max(0.20, Math.min(0.96, s.unsungOpacity ?? 0.72));
     const isLightAdapt = ((s.backdropAdapt || 'off').toLowerCase() !== 'off') && ((s.backdropTone || 'dark').toLowerCase() === 'light');
     useGrad = !!(s.useCustomColors && s.useGradient && s.customOn && s.customOnEnd);
     gradStartHex = s.customOn || '#F2F8FF';
@@ -770,15 +770,19 @@
       if (s.customOn) setRootVar('--lyric-on', s.customOn);
       else removeRootVar('--lyric-on');
       setRootVar('--lyric-on-end', useGrad ? s.customOnEnd : (s.customOn || 'var(--lyric-on)'));
-      const rawOffRgb = parseHexRgb(s.customOff || '#A8CAEC') || baseSkinOffRgb;
+      const rawOffRgb = parseHexRgb(s.customOff || '#C4DEFA') || baseSkinOffRgb;
       const offRgb = isLightAdapt
         ? [
-            Math.round(rawOffRgb[0] * 0.25 + 191),
-            Math.round(rawOffRgb[1] * 0.25 + 191),
-            Math.round(rawOffRgb[2] * 0.25 + 191)
+            Math.round(rawOffRgb[0] * 0.12 + 224),
+            Math.round(rawOffRgb[1] * 0.12 + 224),
+            Math.round(rawOffRgb[2] * 0.12 + 224)
           ]
-        : rawOffRgb;
-      const effAlpha = isLightAdapt ? Math.max(0.56, Math.min(0.86, unsungAlpha * 0.90)) : unsungAlpha;
+        : [
+            Math.round(rawOffRgb[0] * 0.65 + 89),
+            Math.round(rawOffRgb[1] * 0.65 + 89),
+            Math.round(rawOffRgb[2] * 0.65 + 89)
+          ];
+      const effAlpha = isLightAdapt ? Math.max(0.76, Math.min(0.96, unsungAlpha)) : Math.max(0.62, unsungAlpha);
       setRootVar('--lyric-off', `rgba(${offRgb[0]}, ${offRgb[1]}, ${offRgb[2]}, ${effAlpha.toFixed(2)})`);
       if (s.customGlow) setRootVar('--glow-color', s.customGlow);
       else removeRootVar('--glow-color');
@@ -787,12 +791,16 @@
       removeRootVar('--lyric-on-end');
       if (isLightAdapt) {
         // Pure soft mist-white on bright daylight skies avoids muddy grey cast
-        const lightAlpha = Math.max(0.56, Math.min(0.86, unsungAlpha * 0.90));
+        const lightAlpha = Math.max(0.76, Math.min(0.96, unsungAlpha));
         setRootVar('--lyric-off', `rgba(255, 255, 255, ${lightAlpha.toFixed(2)})`);
-      } else if (Math.abs(unsungAlpha - 0.54) > 0.02) {
-        setRootVar('--lyric-off', `rgba(${baseSkinOffRgb[0]}, ${baseSkinOffRgb[1]}, ${baseSkinOffRgb[2]}, ${unsungAlpha.toFixed(2)})`);
       } else {
-        removeRootVar('--lyric-off');
+        const brightOff = [
+          Math.round(baseSkinOffRgb[0] * 0.70 + 76),
+          Math.round(baseSkinOffRgb[1] * 0.70 + 76),
+          Math.round(baseSkinOffRgb[2] * 0.70 + 76)
+        ];
+        const darkAlpha = Math.max(0.62, unsungAlpha);
+        setRootVar('--lyric-off', `rgba(${brightOff[0]}, ${brightOff[1]}, ${brightOff[2]}, ${darkAlpha.toFixed(2)})`);
       }
       removeRootVar('--glow-color');
     }
